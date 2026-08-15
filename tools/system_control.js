@@ -6,6 +6,14 @@ const PKEXEC_HELPER = '/home/raghavb/Coding/Predator/predator-sense/scripts/sysf
 const KB_BASE = '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb'
 const SENSE_DIR = '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi'
 
+// Acer-specific hardware (fan + keyboard lighting) only exists on machines
+// with the linuwu_sense kernel module installed. Guard so these actions fail
+// cleanly (instead of crashing) on hardware without it.
+import { existsSync } from 'node:fs'
+const HAS_ACER_HW = existsSync(`${SENSE_DIR}/predator_sense/fan_speed`) ||
+                    existsSync(`${SENSE_DIR}/nitro_sense/fan_speed`) ||
+                    existsSync(`${KB_BASE}/four_zone_mode`)
+
 const LIGHTING_MODES = {
   static: 0, breathing: 1, neon: 2, wave: 3,
   shifting: 4, zoom: 5, meteor: 6, twinkling: 7
@@ -110,6 +118,9 @@ export async function tool(args = {}){
 
     // Predator keyboard global lighting modes (each is its own action)
     if (action && action.startsWith('lighting_')) {
+        if(!HAS_ACER_HW){
+            return { status: 'error' , message: "Keyboard lighting is only supported on Acer Predator/Nitro laptops with the linuwu_sense module (author's hardware)." }
+        }
         const modeName = action.replace('lighting_' , '')
         try {
             const result = await applyLighting(modeName , value , color)
@@ -121,6 +132,9 @@ export async function tool(args = {}){
 
     // Predator fan speed (global percent, both CPU and GPU)
     if (action === 'set_fan_speed') {
+        if(!HAS_ACER_HW){
+            return { status: 'error' , message: "Fan control is only supported on Acer Predator/Nitro laptops with the linuwu_sense module (author's hardware)." }
+        }
         return setFanSpeed(value)
     }
 
