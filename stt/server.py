@@ -37,6 +37,9 @@ emotion_recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
     num_threads=2,
 )
 
+TARGET_SR = 16000
+
+
 def detect_emotion(samples):
     stream = emotion_recognizer.create_stream()
     stream.accept_waveform(TARGET_SR, samples)
@@ -44,7 +47,6 @@ def detect_emotion(samples):
     emotion = stream.result.emotion
     return emotion.strip("<>|") if emotion else "NEUTRAL"
 
-TARGET_SR = 16000
 
 @app.post("/transcribe")
 async def transcribe_audio(request: Request):
@@ -53,8 +55,8 @@ async def transcribe_audio(request: Request):
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Empty payload")
 
-        samples, orig_sr = sf.read(io.BytesIO(audio_bytes), dtype='float32')
-        
+        samples, orig_sr = sf.read(io.BytesIO(audio_bytes), dtype="float32")
+
         # Stereo to Mono
         if samples.ndim > 1:
             samples = np.mean(samples, axis=1)
@@ -78,7 +80,7 @@ async def transcribe_audio(request: Request):
         stream = recognizer.create_stream()
         stream.accept_waveform(TARGET_SR, samples)
         recognizer.decode_stream(stream)
-        
+
         return {
             "text": stream.result.text.strip(),
             "emotion": detect_emotion(raw_samples),
@@ -86,6 +88,7 @@ async def transcribe_audio(request: Request):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("STT_PORT", "8001"))

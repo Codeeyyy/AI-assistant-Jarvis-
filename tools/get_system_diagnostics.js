@@ -32,43 +32,43 @@ export async function tool(args = {}){
     try {
         const diagnostics = {}
 
-        if (target === 'all' || target === 'cpu') {
-            const cpu = await runCommand('/bin/bash', [
+        if(target === 'all' || target === 'cpu'){
+            const cpu = await runCommand('/bin/bash' , [
                 '-c',
                 "top -bn1 | grep 'Cpu(s)' | awk '{print $2}'"
             ])
-            const cores = await runCommand('nproc', [])
+            const cores = await runCommand('nproc' , [])
             diagnostics.cpu = {
                 load_percent: parseFloat(cpu.output.trim()) || null,
-                cores: parseInt(cores.output.trim(), 10) || null
+                cores: parseInt(cores.output.trim() , 10) || null
             }
         }
 
-        if (target === 'all' || target === 'memory') {
-            const mem = await runCommand('free', ['-m'])
+        if(target === 'all' || target === 'memory'){
+            const mem = await runCommand('free' , ['-m'])
             const lines = mem.output.trim().split('\n')
             const parts = lines[1].split(/\s+/)
             diagnostics.memory = {
-                total_mb: parseInt(parts[1], 10),
-                used_mb: parseInt(parts[2], 10),
-                free_mb: parseInt(parts[3], 10),
-                available_mb: parseInt(parts[6], 10)
+                total_mb: parseInt(parts[1] , 10),
+                used_mb: parseInt(parts[2] , 10),
+                free_mb: parseInt(parts[3] , 10),
+                available_mb: parseInt(parts[6] , 10)
             }
         }
 
-        if (target === 'all' || target === 'gpu') {
-            const gpu = await runCommand('sensors', [])
+        if(target === 'all' || target === 'gpu'){
+            const gpu = await runCommand('sensors' , [])
             diagnostics.gpu = {
                 raw: gpu.output.trim()
             }
         }
 
-        if (target === 'all' || target === 'battery') {
-            const bat = await runCommand('/bin/bash', [
+        if(target === 'all' || target === 'battery'){
+            const bat = await runCommand('/bin/bash' , [
                 '-c',
                 "cat /sys/class/power_supply/BAT*/capacity 2>/dev/null || echo 'No battery found'"
             ])
-            const percentage = parseInt(bat.output.trim(), 10)
+            const percentage = parseInt(bat.output.trim() , 10)
             diagnostics.battery = {
                 percentage: isNaN(percentage) ? null : percentage
             }
@@ -76,7 +76,7 @@ export async function tool(args = {}){
 
         return {
             status: 'success',
-            target: target,
+            target,
             details: diagnostics
         }
     } catch (error) {

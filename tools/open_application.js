@@ -22,8 +22,8 @@ function launchApp(appName){
 export async function tool(args = {}){
     const { appName } = args
 
-    if (!appName) {
-        return { status: 'error', message: 'No appName provided' }
+    if(!appName){
+        return { status: 'error' , message: 'No appName provided' }
     }
 
     try {

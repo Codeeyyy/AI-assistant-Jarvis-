@@ -6,7 +6,7 @@ function runCommand(cmd , args , timeoutMs = 3000){
         const executable = spawn(cmd , args)
         let err = ""
         let out = ""
-        const timer = setTimeout(() => executable.kill(), timeoutMs)
+        const timer = setTimeout(() => executable.kill() , timeoutMs)
         executable.stdout.on('data' , (data)=>{ out += data })
         executable.stderr.on('data' , (data)=>{ err += data })
         executable.on('error' , (e)=>{ clearTimeout(timer); reject({ error : e }) })
@@ -17,19 +17,19 @@ function runCommand(cmd , args , timeoutMs = 3000){
 export async function tool(args = {}){
     // 1) Primary selection = text currently highlighted on screen 
     try {
-        const primary = await runCommand('wl-paste', ['--primary', '--no-newline'])
-        if (primary && !primary.error && primary.output.trim()){
-            return { status: 'success', source: 'primary_selection', text: primary.output.trim() }
+        const primary = await runCommand('wl-paste' , ['--primary' , '--no-newline'])
+        if(primary && !primary.error && primary.output.trim()){
+            return { status: 'success' , source: 'primary_selection' , text: primary.output.trim() }
         }
     } catch (e) { /* fall through */ }
 
     // 2) Fallback: normal clipboard
     try {
-        const clip = await runCommand('wl-paste', ['--no-newline'])
-        if (clip && !clip.error && clip.output.trim()){
-            return { status: 'success', source: 'clipboard', text: clip.output.trim() }
+        const clip = await runCommand('wl-paste' , ['--no-newline'])
+        if(clip && !clip.error && clip.output.trim()){
+            return { status: 'success' , source: 'clipboard' , text: clip.output.trim() }
         }
     } catch (e) { /* fall through */ }
 
-    return { status: 'error', message: 'No text is selected and the clipboard is empty.' }
+    return { status: 'error' , message: 'No text is selected and the clipboard is empty.' }
 }

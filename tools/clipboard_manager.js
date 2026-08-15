@@ -28,13 +28,13 @@ function runCommand(cmd , args){
 
 async function readClipboard(){
     try {
-        const wl = await runCommand('wl-paste', [])
-        if (!wl.error) return wl.output
+        const wl = await runCommand('wl-paste' , [])
+        if(!wl.error) return wl.output
     } catch (e) { /* fall through */ }
 
     try {
-        const x = await runCommand('xclip', ['-selection', 'clipboard', '-o'])
-        if (!x.error) return x.output
+        const x = await runCommand('xclip' , ['-selection' , 'clipboard' , '-o'])
+        if(!x.error) return x.output
     } catch (e) { /* fall through */ }
 
     return { error: 'No clipboard tool found (need wl-paste or xclip)' }
@@ -42,21 +42,21 @@ async function readClipboard(){
 
 async function writeClipboard(content){
     const candidates = [
-        ['wl-copy', []],
-        ['xclip', ['-selection', 'clipboard']]
+        ['wl-copy' , []],
+        ['xclip' , ['-selection' , 'clipboard']]
     ]
-    for (const [bin, args] of candidates) {
+    for(const [bin , args] of candidates){
         try {
             const result = await new Promise((resolve) => {
-                const p = spawn(bin, args)
+                const p = spawn(bin , args)
                 let err = ""
-                p.stderr.on('data', (d) => { err += d })
-                p.on('error', () => resolve({ error: `'${bin}' not found` }))
-                p.on('close', () => resolve(err ? { error: err } : { written: true }))
+                p.stderr.on('data' , (d) => { err += d })
+                p.on('error' , () => resolve({ error: `'${bin}' not found` }))
+                p.on('close' , () => resolve(err ? { error: err } : { written: true }))
                 p.stdin.write(String(content))
                 p.stdin.end()
             })
-            if (!result.error) {
+            if(!result.error){
                 return result
             }
         } catch (e) { /* try next */ }
@@ -67,15 +67,15 @@ async function writeClipboard(content){
 export async function tool(args = {}){
     const { action , content } = args
 
-    if (!action) {
-        return { status: 'error', message: 'No action provided' }
+    if(!action){
+        return { status: 'error' , message: 'No action provided' }
     }
 
     try {
-        if (action === 'get') {
+        if(action === 'get'){
             const clip = await readClipboard()
-            if (clip && clip.error) {
-                return { status: 'error', message: clip.error }
+            if(clip && clip.error){
+                return { status: 'error' , message: clip.error }
             }
             return {
                 status: 'success',
@@ -86,18 +86,18 @@ export async function tool(args = {}){
             }
         }
 
-        if (action === 'set') {
-            if (content === undefined) {
-                return { status: 'error', message: 'content is required for set action' }
+        if(action === 'set'){
+            if(content === undefined){
+                return { status: 'error' , message: 'content is required for set action' }
             }
             const result = await writeClipboard(content)
-            if (result.error) {
-                return { status: 'error', message: result.error }
+            if(result.error){
+                return { status: 'error' , message: result.error }
             }
-            return { status: 'success', actionExecuted: action, details: { written: true } }
+            return { status: 'success' , actionExecuted: action , details: { written: true } }
         }
 
-        return { status: 'error', message: `Unknown action: ${action}` }
+        return { status: 'error' , message: `Unknown action: ${action}` }
     } catch (error) {
         return {
             status: 'error',

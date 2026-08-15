@@ -29,13 +29,13 @@ function runCommand(cmd , args){
 export async function tool(args = {}){
     const { action , process_name } = args
 
-    if (!action) {
-        return { status: 'error', message: 'No action provided' }
+    if(!action){
+        return { status: 'error' , message: 'No action provided' }
     }
 
     try {
-        if (action === 'list') {
-            const list = await runCommand('ps', ['-eo', 'pid,comm,%cpu,%mem'])
+        if(action === 'list'){
+            const list = await runCommand('ps' , ['-eo' , 'pid,comm,%cpu,%mem'])
             return {
                 status: 'success',
                 actionExecuted: action,
@@ -46,15 +46,15 @@ export async function tool(args = {}){
             }
         }
 
-        if (action === 'kill') {
-            if (!process_name) {
-                return { status: 'error', message: 'process_name is required for kill action' }
+        if(action === 'kill'){
+            if(!process_name){
+                return { status: 'error' , message: 'process_name is required for kill action' }
             }
 
             const isPid = /^\d+$/.test(String(process_name).trim())
 
-            if (isPid) {
-                const result = await runCommand('kill', [String(process_name).trim()])
+            if(isPid){
+                const result = await runCommand('kill' , [String(process_name).trim()])
                 return {
                     status: 'success',
                     actionExecuted: action,
@@ -63,21 +63,14 @@ export async function tool(args = {}){
                 }
             }
 
-            const lookup = await runCommand('pgrep', ['-f', process_name])
+            const lookup = await runCommand('pgrep' , ['-f' , process_name])
             const pids = lookup.output.trim().split('\n').filter(Boolean)
 
-            if (pids.length === 0) {
-                return { status: 'error', message: `No process found matching: ${process_name}` }
+            if(pids.length === 0){
+                return { status: 'error' , message: `No process found matching: ${process_name}` }
             }
 
-            const killArgs = ['-9']
-            if (process_name.includes('/')) {
-                killArgs.push(...pids)
-            } else {
-                killArgs.push(...pids)
-            }
-
-            const result = await runCommand('kill', killArgs)
+            const result = await runCommand('kill' , ['-9' , ...pids])
             return {
                 status: 'success',
                 actionExecuted: action,
@@ -87,7 +80,7 @@ export async function tool(args = {}){
             }
         }
 
-        return { status: 'error', message: `Unknown action: ${action}` }
+        return { status: 'error' , message: `Unknown action: ${action}` }
     } catch (error) {
         return {
             status: 'error',
