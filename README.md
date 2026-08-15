@@ -38,8 +38,11 @@ node setup.js --install    # npm deps, .venv, SearXNG, and all model files
 # 2. run it
 ./start.fish
 ```
+**Bonus** -
+ You can add a shortcut to run the command ```curl -s -X POST http://127.0.0.1:8765/wake ``` to replace open wake word if needed
 
-`setup.js` generates:
+
+`setup.js` generates:   
 
 | File | Purpose |
 |---|---|
