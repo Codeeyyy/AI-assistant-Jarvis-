@@ -18,11 +18,20 @@ SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1280        # 80 ms frame at 16 kHz
 WAKE_URL = os.environ.get("WAKE_URL", "http://127.0.0.1:8765/wake")
 
+# openwakeword only ships pretrained wake words. Check what is available:
+#   python -c "import openwakeword; print(list(openwakeword.models.keys()))"
+WAKE_WORD = os.environ.get("WAKE_WORD", "hey_jarvis").strip().lower()
+if WAKE_WORD not in openwakeword.models:
+    raise SystemExit(
+        f"Wake word '{WAKE_WORD}' is not available. "
+        f"Choose one of: {', '.join(openwakeword.models.keys())}"
+    )
+
 # ---------------------------------------------------------------------------
 # MODEL
 # ---------------------------------------------------------------------------
 model = Model(
-    wakeword_model_paths=[openwakeword.models["hey_jarvis"]["model_path"]]
+    wakeword_model_paths=[openwakeword.models[WAKE_WORD]["model_path"]]
 )
 
 
@@ -58,7 +67,7 @@ if MIC:
 def send_wake_event(score):
     payload = json.dumps({
         "event": "wake_word",
-        "wakeword": "hey_jarvis",
+        "wakeword": WAKE_WORD,
         "score": round(float(score), 3),
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "mic": MIC,
@@ -89,7 +98,7 @@ def main():
     def audio_callback(indata, frames, time_info, status):
         q.put(indata[:, 0].copy())
 
-    print(f"🎙️  Listening on: {MIC or 'default source'} (Say 'Hey Jarvis')")
+    print(f"🎙️  Listening on: {MIC or 'default source'} (Say '{WAKE_WORD.replace('_', ' ')}')")
     print(f"🔔  Wake events POSTed to: {WAKE_URL}\n")
 
     with sd.InputStream(
@@ -109,7 +118,7 @@ def main():
             frame = q.get()
             score = model.predict(
                 frame
-            ).get("hey_jarvis_v0.1", 0.0)
+            ).get(f"{WAKE_WORD}_v0.1", 0.0)
 
             if score >= THRESHOLD:
                 print(f"🎯 WAKE WORD DETECTED! (Confidence: {score:.2f})")

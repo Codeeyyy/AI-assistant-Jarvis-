@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // JARVIS project bootstrap: asks a few questions and generates a
 // personalized sysInstruction.txt, Memory/memory.json, and .env.
-//
-//   node setup.js            interactive
-//   node setup.js --name JARVIS --user Raghav --online "August 6, 2026"
-//   node setup.js --force     overwrite existing files
+
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline/promises'
+import { spawnSync } from 'node:child_process'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { dir } from './paths.js'
+
+const WAKE_WORDS = ['alexa', 'hey_mycroft', 'hey_jarvis', 'timer', 'weather']
 
 const SETUP_DIR = path.dirname(fileURLToPath(import.meta.url))
 const TPL = (f) => path.join(SETUP_DIR, 'setup', 'templates', f)
@@ -55,9 +56,123 @@ async function confirmOverwrite(file, what) {
     return ['y', 'yes'].includes(ans.trim().toLowerCase())
 }
 
+// ---- installer ------------------------------------------------------------
+function run(cmd, extra = []) {
+    info(`$ ${cmd} ${extra.join(' ')}`)
+    const res = spawnSync(cmd, extra, { stdio: 'inherit', shell: false })
+    if (res.status !== 0) throw new Error(`Command failed (${res.status}): ${cmd} ${extra.join(' ')}`)
+}
+
+async function download(url, dest) {
+    const name = path.basename(dest)
+    if (exists(dest)) { info(`Skipping ${name} (already present).`); return }
+    info(`Downloading ${name} ...`)
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`Download failed (${res.status}) for ${url}`)
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    const file = fs.createWriteStream(dest)
+    await new Promise((resolve, reject) => {
+        Readable.fromWeb(res.body).pipe(file)
+            .on('finish', () => { file.close(); resolve() })
+            .on('error', reject)
+    })
+    ok(`Downloaded ${name}`)
+}
+
+const MODELS = [
+    {
+        url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
+        dest: 'stt/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
+        extractTo: 'stt/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
+    },
+    {
+        url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2',
+        dest: 'stt/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2',
+        extractTo: 'stt/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17',
+    },
+    {
+        url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx',
+        dest: 'stt/silero_vad.onnx',
+    },
+    {
+        url: 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.fp16.onnx',
+        dest: 'tts/kokoro-v1.0.fp16.onnx',
+    },
+    {
+        url: 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin',
+        dest: 'tts/voices-v1.0.bin',
+    },
+]
+
+function hasModel(m) {
+    const target = m.extractTo ? dir(m.extractTo) : dir(m.dest)
+    return exists(target)
+}
+
+async function installModels() {
+    for (const m of MODELS) {
+        if (hasModel(m)) { info(`Skipping ${path.basename(m.extractTo || m.dest)} (already present).`); continue }
+        await download(m.url, dir(m.dest))
+        if (m.extractTo) {
+            run('tar', ['xjf', dir(m.dest), '-C', dir('stt')])
+            fs.rmSync(dir(m.dest), { force: true })
+            ok(`Extracted ${path.basename(m.extractTo)}`)
+        }
+    }
+}
+
+async function installAll() {
+    console.log('\n=== Installing dependencies ===\n')
+
+    // --- 1. Node deps -------------------------------------------------------
+    if (!exists(dir('node_modules'))) {
+        run('npm', ['install'])
+        ok('npm dependencies installed.')
+    } else {
+        info('node_modules already present — skipping npm install.')
+    }
+
+    // --- 2. Python venv ------------------------------------------------------
+    const py = dir('.venv/bin/python')
+    if (!exists(py)) {
+        run('python3', ['-m', 'venv', '.venv'])
+        run(py, ['-m', 'pip', 'install', '--upgrade', 'pip'])
+        run(py, ['-m', 'pip', 'install',
+            'openwakeword', 'sounddevice', 'fastapi', 'uvicorn', 'numpy',
+            'scipy', 'soundfile', 'sherpa-onnx', 'kokoro-onnx', 'pydantic',
+        ])
+        ok('.venv created with all Python deps.')
+    } else {
+        info('.venv already present — skipping Python install.')
+    }
+
+    // --- 3. SearXNG ----------------------------------------------------------
+    const searxPy = dir('searxng/searx-pyenv/bin/python')
+    const searxSrc = dir('searxng/searxng-src')
+    if (!exists(searxPy) || !exists(searxSrc)) {
+        info('SearXNG not found — cloning and installing into searxng/searx-* (this is the big one).')
+        run('git', ['clone', '--depth', '1', 'https://github.com/searxng/searxng.git', searxSrc])
+        run('python3', ['-m', 'venv', dir('searxng/searx-pyenv')])
+        run(searxPy, ['-m', 'pip', 'install', '--upgrade', 'pip', 'setuptools', 'wheel'])
+        run(searxPy, ['-m', 'pip', 'install', '-r', path.join(searxSrc, 'requirements.txt')])
+        run(searxPy, ['-m', 'pip', 'install', '--no-build-isolation', '-e', searxSrc])
+        ok('SearXNG installed.')
+    } else {
+        info('SearXNG already installed — skipping.')
+    }
+
+    // --- 4. Models -----------------------------------------------------------
+    await installModels()
+}
+
 // ---- the questions --------------------------------------------------------
 async function main() {
     console.log('\n=== JARVIS assistant setup ===\n')
+
+    if (args.install) {
+        await installAll()
+        console.log('\n=== Installation complete ===\n')
+    }
 
     const interactive = args.assistant_name === undefined
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
@@ -69,6 +184,10 @@ async function main() {
 
     const assistantName = await ask('Assistant name', args.assistant_name || 'JARVIS')
     const userName = await ask('Your name', args.user || 'Raghav')
+    const wakeWord = await ask(`Wake word (available: ${WAKE_WORDS.join(', ')})`, args.wake_word || 'hey_jarvis')
+    if (!WAKE_WORDS.includes(wakeWord.toLowerCase())) {
+        warn(`'${wakeWord}' is not a pretrained openwakeword model; the listener will refuse to start. Choose one of: ${WAKE_WORDS.join(', ')}`)
+    }
     const onlineDate = await ask(assistantName + ' online date (assistant "birthday", e.g. "August 6, 2026")', args.online || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }))
     const codingDir = await ask('Coding directory (empty to skip a pinned entry)', args.coding || '')
     rl.close()
@@ -90,6 +209,15 @@ async function main() {
         const examplePath = dir('.env.example')
         if (exists(examplePath)) {
             fs.copyFileSync(examplePath, envPath)
+            const wakeEnv = wakeWord && wakeWord.toLowerCase() !== 'hey_jarvis'
+                ? `WAKE_WORD=${wakeWord.toLowerCase()}\n`
+                : ''
+            if (wakeEnv) {
+                const envTxt = fs.readFileSync(envPath, 'utf-8')
+                fs.writeFileSync(envPath,
+                    envTxt.replace(/^WAKE_WORD=.*$/m, wakeEnv.trim()) +
+                    (envTxt.match(/^WAKE_WORD=/m) ? '' : '\n' + wakeEnv))
+            }
             fs.appendFileSync(envPath, `\n# Assistant online date (used for the DYNAMIC CONTEXT)\nJARVIS_BIRTHDATE=${onlineDate}\n`)
             ok(`Created ${envPath} from .env.example.`)
             info('Fill in OPEN_ROUTER_API_KEY before starting JARVIS.')
@@ -132,12 +260,13 @@ async function main() {
 
     // ---- summary -----------------------------------------------------------
     console.log('\n=== Done ===')
-    console.log(`  Assistant name : ${assistantName} (wake word: hey ${assistantName.toLowerCase()})`)
+    console.log(`  Assistant name : ${assistantName}`)
     console.log(`  User name      : ${userName}`)
+    console.log(`  Wake word      : ${wakeWord.toLowerCase()} (configurable via WAKE_WORD in .env)`)
     console.log(`  Online date    : ${onlineDate}`)
     console.log('\nNext steps:')
     console.log('  1. Edit .env and set OPEN_ROUTER_API_KEY')
-    console.log('  2. Install deps (node_modules, .venv) and the STT/TTS model files')
+    console.log('  2. If you have not yet, run  node setup.js --install  to get deps and models')
     console.log('  3. Run ./start.fish')
 }
 
