@@ -1,0 +1,295 @@
+import 'dotenv/config';
+import {stt} from '../stt/script.js';
+import {tts} from '../tts/script.js';
+import readline from 'node:readline/promises'
+import { stdout as output , stdin as input } from 'node:process';
+import { toolsSchema } from "../tools/tools.js";
+import { json } from 'node:stream/consumers';
+import fs from 'fs'
+import http from 'node:http'
+import { cleanText } from './cleantext.js';
+import { getSituation } from "../tools/get_active_window.js";
+
+const PORT = Number(process.env.WAKE_PORT || 8765)
+const BIRTHDATE = process.env.JARVIS_BIRTHDATE || "August 6, 2026"
+const MAX_HISTORY = Number(process.env.MAX_HISTORY || 30)
+const LLM_MODEL = process.env.LLM_MODEL || "deepseek/deepseek-v4-flash-0731"
+const OPENROUTER_URL = process.env.OPENROUTER_API_URL || "https://openrouter.ai/api/v1/chat/completions"
+const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").toLowerCase() === "true"
+
+let isResponding = false
+let turnsSincePersona = 0
+let sysInstruction = ""
+if(fs.existsSync("./sysInstruction.txt")){
+    sysInstruction = fs.readFileSync("./sysInstruction.txt" , "utf-8")
+}
+
+const today = () => new Date().toLocaleDateString("en-GB", {
+    weekday: "long", year: "numeric", month: "long", day: "numeric"
+});
+
+const buildMemoryContext = (prompt) => {
+    try {
+        if(!fs.existsSync("./Memory/memory.json")) return "";
+        const parsed = JSON.parse(fs.readFileSync("./Memory/memory.json" , "utf-8"));
+        const lines = [];
+        const push = (label , list , limit) => {
+            const items = [...list].reverse().slice(0 , limit);
+            if(items.length){
+                lines.push(label);
+                items.forEach(i => {
+                    lines.push(`- ${i.text}` + (i.created ? ` (${i.created.slice(0 , 10)})` : ""));
+                });
+            }
+        };
+        push("PINNED:" , parsed.pinned || [] , Infinity);
+        push("ACTIVE GOALS:" , parsed.goals?.current || [] , 6);
+        push("PROJECTS:" , parsed.projects || [] , 6);
+        push("PREFERENCES:" , parsed.preferences || [] , 12);
+        push("FACTS:" , parsed.facts || [] , 15);
+        if(prompt){
+            const words = prompt.toLowerCase().match(/[a-z0-9]+/g) || [];
+            const hits = (parsed.notes || []).filter(n => {
+                const text = n.text.toLowerCase();
+                return words.some(w => text.includes(w));
+            });
+            push("RELATED NOTES:" , hits , 3);
+        }
+        return lines.join("\n").slice(0 , 3000);
+    } catch (error) {
+        return "";
+    } 
+};
+
+const systemMessage = (prompt, situationalContext = "") => {
+    const memoryContext = buildMemoryContext(prompt);
+    return {
+        role: "system",
+        content: `${sysInstruction}\n\nDYNAMIC CONTEXT: Today is ${today()}. You came online on ${BIRTHDATE}. You cannot remember anything from before ${BIRTHDATE}.` + (memoryContext ? `\n\nLONG-TERM MEMORY:\n${memoryContext}` : "") + (situationalContext ? `\n\nSITUATIONAL CONTEXT: Active window: ${situationalContext}` : "")
+    };
+};
+
+const trimHistory = () => {
+    const userIdx = [];
+    conversationHistory.forEach((m , i) => {
+        if(m.role === "user") userIdx.push(i);
+    });
+    if(userIdx.length <= MAX_HISTORY) return;
+    const start = userIdx[userIdx.length - MAX_HISTORY];
+    conversationHistory.splice(1 , start - 1);
+};
+
+const conversationHistory = [
+    systemMessage()
+];
+
+const tools = async (tool , id , args) =>{  
+    if(fs.existsSync(`./tools/${tool}.js`)){
+        const module = await import(`../tools/${tool}.js`);
+        const response = await module.tool(args)
+        return {
+            role: "tool",
+            tool_call_id: id, 
+            content: JSON.stringify({ response })
+            }
+    }
+}
+
+const chat = async (PROMPT , tc = null) => {
+    let prompt = PROMPT
+    // First API call
+    if(tc){
+        conversationHistory.push(...tc)
+    }else{
+        const d = new Date();
+        prompt += "  Time and date of the prompt  " + d.toDateString() + " " + d.toLocaleTimeString();
+        conversationHistory.push({role: "user", content: prompt})
+        turnsSincePersona++
+        const situationalContext = await getSituation()
+        conversationHistory.push(systemMessage(PROMPT, situationalContext))
+        trimHistory()
+    }
+    const response1 = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: {
+            "Authorization": `Bearer ${process.env.OPEN_ROUTER_API_KEY}`,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            "model": LLM_MODEL,
+            "messages": conversationHistory,
+            "tools": toolsSchema(),   
+            "tool_choice": "auto",
+            "include_reasoning": INCLUDE_REASONING,
+            stream: true,
+
+        })
+    })
+
+    const reader = response1.body.pipeThrough(new TextDecoderStream()).getReader();
+    let accString = "";
+    let accResponse = ""
+    let calledTools = []
+    while(true){
+        const {value , done} = await reader.read()
+        
+        if(done){
+
+        if (accString.trim() != ""){
+            tts(cleanText(accString))
+        }
+        const batch = []
+            if (calledTools[0]) {
+                conversationHistory.push({
+                    role: "assistant",
+                    content: accResponse,
+                    tool_calls:  calledTools.map(tool => ({
+                        id: tool.id,
+                        type: "function",
+                        function: {
+                            name: tool.name,
+                            arguments: JSON.stringify(tool.arguments ? JSON.parse(tool.arguments) : {})
+                        }
+                    }))
+                });
+
+                for await (const tool of calledTools) {
+                
+                    const finalArgsObj = tool.arguments ? JSON.parse(tool.arguments) : {};
+                    const toolResponse = await tools(tool.name , tool.id , finalArgsObj)
+                    if(toolResponse){
+                        batch.push(toolResponse)
+                    }
+
+                
+                }
+
+            await chat("" , batch)
+            
+            }else{
+                conversationHistory.push({role: "assistant", content: accResponse})
+            }
+            return;
+        };
+        
+        if (!value){
+            continue;
+        };
+
+        const lines = value.split("\n");
+
+        for(const line of lines){
+
+            if(!line){
+                continue;
+            };
+
+            const cleanStr = line.replace("data:" , "");
+            
+            if (cleanStr.trim().startsWith(":") || cleanStr.trim() == '[DONE]') {
+                continue;
+            };
+            
+
+            const parsedBody = JSON.parse(cleanStr);
+
+            if( parsedBody?.choices[0]?.finish_reason && parsedBody.choices[0].finish_reason == "stop"){
+                process.stdout.write("\n");
+                continue;
+            };
+
+            const content = parsedBody?.choices[0]?.delta?.content
+
+            if(!content && parsedBody.choices[0]?.delta?.tool_calls){
+                const toolCalls  = parsedBody.choices[0].delta.tool_calls[0]
+                const idx = toolCalls.index
+                if(calledTools[idx]?.name){
+                    calledTools[idx].arguments += toolCalls.function.arguments
+                }else{
+                    calledTools[idx] = {name : toolCalls.function.name , arguments : toolCalls.function.arguments || "" , id : toolCalls.id }
+                }
+                continue;
+            }
+            
+            accString += content  || ""
+            accResponse += content  || ""
+            const sentenceEndRegex = /(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|\.(?!\d)/i;
+            
+            if (/[!.?]/.test(accString)){
+                let updString = accString.split(/([!.?])/)
+                tts(cleanText(updString[0] + updString[1] || " "));
+                accString = updString[2] || ""
+            };
+            if(content){
+                process.stdout.write(content);
+            }
+        }
+
+    };
+
+
+};
+
+
+
+const rl = readline.createInterface({input , output})
+
+
+const server = http.createServer(async (req , res) => {
+        if(req.method == "POST" && req.url == "/wake"){
+            res.writeHead(200 , {"Content-Type" : "application/json"})
+            res.end(JSON.stringify({status : "success"}))
+
+            try {
+                if(!isResponding){
+                    isResponding = true
+                    console.log("Speak")
+                    const recordedVoice = await stt()
+                    if(recordedVoice?.text){
+                        const ModelResponse = await chat(recordedVoice.text);
+                        isResponding = false
+                        return;
+                    }else{
+                        isResponding = false
+                        return
+                    }
+
+                    
+                }
+            } catch (error) {
+                isResponding = false
+            }
+            
+            return;
+        }
+    return;
+})
+
+server.listen(PORT , ()=>{})
+
+while(true){
+    if(isResponding){
+        continue
+    }
+    let pmt = await rl.question("Me :) >")
+
+    if(pmt.trim() == "@exit"){
+        rl.close 
+        break
+    }
+    
+    if(pmt.trim() == "@v"){
+        process.stdout.write("Speak -_- > ")
+        
+        const recordedVoice = await stt()
+        if(recordedVoice.text){
+            pmt = recordedVoice.text
+        }
+    }
+
+    process.stdout.write("Jarvis  ;) > ")
+    isResponding = true
+    const ModelResponse = await chat(pmt);
+    isResponding = false
+    
+}

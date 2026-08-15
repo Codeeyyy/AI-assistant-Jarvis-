@@ -1,0 +1,36 @@
+# dotenv — real secrets stay local
+.env
+
+# Node dependencies — regenerated via npm install
+node_modules/
+
+# Python virtualenv — regenerated via python -m venv + pip install
+.venv/
+searxng/searx-pyenv/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Personal memory data — contains Raghav's private facts
+Memory/
+
+# Generated audio files
+tts/tmp/
+stt/tmp/
+
+# Model weights — large binaries, downloadable (see README)
+stt/sherpa-onnx-*/
+stt/*.onnx
+tts/*.onnx
+tts/*.bin
+
+# SearXNG source checkout (146MB third-party clone) — keep config only
+searxng/searxng-src/
+searxng/searx-pyenv/
+
+# Logs
+*.log
+
+# OS
+.DS_Store

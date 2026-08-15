@@ -1,0 +1,33 @@
+# SearXNG settings (local agent instance)
+
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "SearXNG (local)"
+
+search:
+  safe_search: 0
+  autocomplete: 'duckduckgo'
+  # enable JSON output so the agent can fetch results programmatically
+  formats:
+    - html
+    - json
+  # allow GET requests (simplest for a fetch-based agent call)
+  method: GET
+
+server:
+  secret_key: "0647d0d3b8e346c1618b443e0b818ce6"
+  port: 8888
+  bind_address: "127.0.0.1"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+valkey:
+  # no cache/limiter backend needed for a local instance
+  url: false
+
+outgoing:
+  request_timeout: 5.0
+  useragent_suffix: "local-jarvis-agent"
