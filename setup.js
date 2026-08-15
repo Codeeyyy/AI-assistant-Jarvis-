@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// JARVIS project bootstrap: asks a few questions, generates a personalized
-// sysInstruction.txt, Memory/memory.json, and .env, and can install all
-// dependencies with --install.
+// JARVIS project bootstrap: asks for a few personalization details, generates
+// a personalized sysInstruction.txt, Memory/memory.json, and .env, and can
+// install all dependencies with --install.
+// The assistant name is fixed to JARVIS.
 //
 //   node setup.js                     interactive
 //   node setup.js --install           install deps + models
-//   node setup.js --name JARVIS --user John --wake-word hey_jarvis
+//   node setup.js --user John --wake-word hey_jarvis
 //                                     non-interactive (add --install to install)
 
 import fs from 'node:fs'
@@ -180,7 +181,7 @@ async function main() {
         console.log('\n=== Installation complete ===\n')
     }
 
-    const interactive = args.assistant_name === undefined
+    const interactive = !Object.keys(args).some(k => k !== 'install')
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
     const ask = async (q, def) => {
         if (!interactive && def !== undefined) return def
@@ -188,7 +189,7 @@ async function main() {
         return ans.trim() || def
     }
 
-    const assistantName = await ask('Assistant name', args.assistant_name || 'JARVIS')
+    const assistantName = args.assistant_name || 'JARVIS'
     const userName = await ask('Your name', args.user || 'John')
     const wakeWord = (args.wake_word || 'hey_jarvis').toLowerCase()
     if (!WAKE_WORDS.includes(wakeWord)) {
