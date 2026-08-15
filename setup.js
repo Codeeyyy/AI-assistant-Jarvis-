@@ -1,6 +1,12 @@
 #!/usr/bin/env node
-// JARVIS project bootstrap: asks a few questions and generates a
-// personalized sysInstruction.txt, Memory/memory.json, and .env.
+// JARVIS project bootstrap: asks a few questions, generates a personalized
+// sysInstruction.txt, Memory/memory.json, and .env, and can install all
+// dependencies with --install.
+//
+//   node setup.js                     interactive
+//   node setup.js --install           install deps + models
+//   node setup.js --name JARVIS --user John --wake-word hey_jarvis
+//                                     non-interactive (add --install to install)
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -183,10 +189,10 @@ async function main() {
     }
 
     const assistantName = await ask('Assistant name', args.assistant_name || 'JARVIS')
-    const userName = await ask('Your name', args.user || 'Raghav')
-    const wakeWord = await ask(`Wake word (available: ${WAKE_WORDS.join(', ')})`, args.wake_word || 'hey_jarvis')
-    if (!WAKE_WORDS.includes(wakeWord.toLowerCase())) {
-        warn(`'${wakeWord}' is not a pretrained openwakeword model; the listener will refuse to start. Choose one of: ${WAKE_WORDS.join(', ')}`)
+    const userName = await ask('Your name', args.user || 'John')
+    const wakeWord = (args.wake_word || 'hey_jarvis').toLowerCase()
+    if (!WAKE_WORDS.includes(wakeWord)) {
+        warn(`'${wakeWord}' is not a pretrained openwakeword model. Use one of: ${WAKE_WORDS.join(', ')}`)
     }
     const onlineDate = await ask(assistantName + ' online date (assistant "birthday", e.g. "August 6, 2026")', args.online || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }))
     const codingDir = await ask('Coding directory (empty to skip a pinned entry)', args.coding || '')
