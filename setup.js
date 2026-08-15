@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// JARVIS project bootstrap: asks a few questions and generates a
+// personalized sysInstruction.txt, Memory/memory.json, and .env.
+//
+//   node setup.js            interactive
+//   node setup.js --name JARVIS --user Raghav --online "August 6, 2026"
+//   node setup.js --force     overwrite existing files
+import fs from 'node:fs'
+import path from 'node:path'
+import readline from 'node:readline/promises'
+import { fileURLToPath } from 'node:url'
+import { dir } from './paths.js'
+
+const SETUP_DIR = path.dirname(fileURLToPath(import.meta.url))
+const TPL = (f) => path.join(SETUP_DIR, 'setup', 'templates', f)
+
+// ---- arg parsing ----------------------------------------------------------
+const args = {}
+for (let i = 2; i < process.argv.length; i++) {
+    const a = process.argv[i]
+    if (a.startsWith('--')) {
+        const rawKey = a.slice(2).toLowerCase().replace(/-/g, '_')
+        const key = rawKey === 'name' ? 'assistant_name' : rawKey
+        const val = process.argv[i + 1] && !process.argv[i + 1].startsWith('--')
+            ? process.argv[i + 1]
+            : true
+        args[key] = val
+        if (val !== true) i++
+    }
+}
+const force = !!args.force
+
+// ---- helpers --------------------------------------------------------------
+const warn = (msg) => console.log(`  ! ${msg}`)
+const info = (msg) => console.log(`  - ${msg}`)
+const ok = (msg) => console.log(`  ✓ ${msg}`)
+
+const exists = (p) => fs.existsSync(p)
+
+function template(input, vars) {
+    return input.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (_, k) => {
+        if (vars[k] === undefined) {
+            warn(`missing template var {{${k}}}`)
+            return `{{${k}}}`
+        }
+        return vars[k]
+    })
+}
+
+async function confirmOverwrite(file, what) {
+    if (!exists(file) || force) return true
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+    const ans = await rl.question(`  ${what} already exists at ${file}. Overwrite? [y/N] `)
+    rl.close()
+    return ['y', 'yes'].includes(ans.trim().toLowerCase())
+}
+
+// ---- the questions --------------------------------------------------------
+async function main() {
+    console.log('\n=== JARVIS assistant setup ===\n')
+
+    const interactive = args.assistant_name === undefined
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+    const ask = async (q, def) => {
+        if (!interactive && def !== undefined) return def
+        const ans = await rl.question(`  ${q} ${def ? `[${def}]` : ''}: `)
+        return ans.trim() || def
+    }
+
+    const assistantName = await ask('Assistant name', args.assistant_name || 'JARVIS')
+    const userName = await ask('Your name', args.user || 'Raghav')
+    const onlineDate = await ask(assistantName + ' online date (assistant "birthday", e.g. "August 6, 2026")', args.online || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }))
+    const codingDir = await ask('Coding directory (empty to skip a pinned entry)', args.coding || '')
+    rl.close()
+
+    const isoNow = new Date().toISOString()
+    const vars = {
+        ASSISTANT_NAME: assistantName,
+        ASSISTANT_NAME_LOWER: assistantName.toLowerCase(),
+        USER_NAME: userName,
+        ONLINE_DATE: onlineDate,
+        ISO_NOW: isoNow,
+    }
+
+    // ---- .env -------------------------------------------------------------
+    const envPath = dir('.env')
+    if (exists(envPath)) {
+        info('.env already present — leaving it unchanged.')
+    } else {
+        const examplePath = dir('.env.example')
+        if (exists(examplePath)) {
+            fs.copyFileSync(examplePath, envPath)
+            fs.appendFileSync(envPath, `\n# Assistant online date (used for the DYNAMIC CONTEXT)\nJARVIS_BIRTHDATE=${onlineDate}\n`)
+            ok(`Created ${envPath} from .env.example.`)
+            info('Fill in OPEN_ROUTER_API_KEY before starting JARVIS.')
+        } else {
+            warn('No .env.example found; skipping .env creation.')
+        }
+    }
+
+    // ---- sysInstruction.txt -----------------------------------------------
+    const sysSrc = dir('sysInstruction.txt')
+    if (await confirmOverwrite(sysSrc, 'sysInstruction.txt')) {
+        const tpl = fs.readFileSync(TPL('sysInstruction.template.txt'), 'utf-8')
+        fs.writeFileSync(sysSrc, template(tpl, vars))
+        ok(`Generated ${sysSrc}`)
+    } else {
+        info('Skipped sysInstruction.txt.')
+    }
+
+    // ---- Memory/memory.json ------------------------------------------------
+    const memDir = dir('Memory')
+    const memPath = path.join(memDir, 'memory.json')
+    if (await confirmOverwrite(memPath, 'Memory/memory.json')) {
+        fs.mkdirSync(memDir, { recursive: true })
+        const tpl = fs.readFileSync(TPL('memory.template.json'), 'utf-8')
+        let out = template(tpl, vars)
+        if (codingDir) {
+            const escDir = JSON.stringify(codingDir).slice(1, -1)
+            const pinned =
+`    {
+      "text": "${userName} always codes in his coding directory, ${escDir}, on this Linux system. Whenever I create a general coding/project file and he does not specify otherwise, I create it inside ${escDir}.",
+      "created": "${isoNow}"
+    },`
+            out = out.replace('  "pinned": [\n', '  "pinned": [\n' + pinned + '\n')
+        }
+        fs.writeFileSync(memPath, out)
+        ok(`Generated ${memPath}`)
+    } else {
+        info('Skipped Memory/memory.json.')
+    }
+
+    // ---- summary -----------------------------------------------------------
+    console.log('\n=== Done ===')
+    console.log(`  Assistant name : ${assistantName} (wake word: hey ${assistantName.toLowerCase()})`)
+    console.log(`  User name      : ${userName}`)
+    console.log(`  Online date    : ${onlineDate}`)
+    console.log('\nNext steps:')
+    console.log('  1. Edit .env and set OPEN_ROUTER_API_KEY')
+    console.log('  2. Install deps (node_modules, .venv) and the STT/TTS model files')
+    console.log('  3. Run ./start.fish')
+}
+
+main().catch((e) => {
+    console.error('Setup failed:', e)
+    process.exit(1)
+})
