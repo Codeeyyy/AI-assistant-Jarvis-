@@ -11,7 +11,7 @@ from pathlib import Path
 app = FastAPI(title="Jarvis Kokoro TTS Server")
 
 SCRIPT_DIR = Path(__file__).parent
-TTS_VOICE = os.environ.get("TTS_VOICE", "am_liam")
+TTS_VOICE = os.environ.get("TTS_VOICE", "am_michael")
 
 print("Loading Kokoro ONNX model into memory...")
 kokoro = Kokoro(

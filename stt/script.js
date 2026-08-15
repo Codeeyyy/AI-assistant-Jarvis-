@@ -41,7 +41,7 @@ async function record(){
                 '-b', '16',        
                 outFile,
                 'trim', '0.15', '30',
-                'silence', '1', '0.1', '-40d', '1', '1.2', '-36d' 
+                'silence', '1', '0.1', '-40d', '1', '1.2', '-30d' 
             ])
             
             recorder.on('spawn' , () => { wakeSound("start") })

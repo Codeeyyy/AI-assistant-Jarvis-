@@ -32,11 +32,12 @@ export async function vision(imageURL , prompt = null) {
                         ]
                     }
                 ],      
-    
+
             })
         })
 
         const parsedBody = await response1.json()
+
         const result =parsedBody?.choices[0]?.message?.content
         return result ? {status: "success" , content : result } : {status: "failed" , error : "VLM failed to generate summary"}
     } catch (error) {

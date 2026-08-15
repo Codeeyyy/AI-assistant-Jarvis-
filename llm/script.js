@@ -19,9 +19,19 @@ const LLM_MODEL = process.env.LLM_MODEL || "deepseek/deepseek-v4-flash-0731"
 const OPENROUTER_URL = process.env.OPENROUTER_API_URL || "https://openrouter.ai/api/v1/chat/completions"
 const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").toLowerCase() === "true"
 
-let isResponding = false
-let turnsSincePersona = 0
-let sysInstruction = ""
+const chatMemory = fs.existsSync("./llm/chatMemory.json") ? "./llm/chatMemory.json" : null;
+// ===== DEBUG BLOCK (remove after testing) =====
+const DEBUG_LOG = dir("llm", "debug_llm.log")
+const dbg = (...parts) => {
+    try { fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] ${parts.join(" ")}\n`) } catch {}
+}
+dbg("== session start ==")
+dbg("ENV", "DISPLAY=", process.env.DISPLAY ?? "", "WAYLAND=", process.env.WAYLAND_DISPLAY ?? "", "DBUS=", !!process.env.DBUS_SESSION_BUS_ADDRESS, "XDG_SESSION=", process.env.XDG_SESSION_TYPE ?? "")
+// ===== /DEBUG BLOCK =====
+
+let isResponding = false;
+let turnsSincePersona = 0;
+let sysInstruction = "";
 if(fs.existsSync(dir("sysInstruction.txt"))){
     sysInstruction = fs.readFileSync(dir("sysInstruction.txt") , "utf-8")
 }
@@ -72,6 +82,8 @@ const systemMessage = (prompt, situationalContext = "") => {
     };
 };
 
+let sysPrmt = systemMessage()
+
 const trimHistory = () => {
     const userIdx = [];
     conversationHistory.forEach((m , i) => {
@@ -81,10 +93,12 @@ const trimHistory = () => {
     const start = userIdx[userIdx.length - MAX_HISTORY];
     conversationHistory.splice(1 , start - 1);
 };
-
-const conversationHistory = [
-    systemMessage()
-];
+let conversationHistory
+try {
+    conversationHistory = chatMemory ? JSON.parse(fs.readFileSync(chatMemory)) : [];
+}catch(err){
+    conversationHistory = []
+}
 
 const tools = async (tool , id , args) =>{  
     const toolPath = dir("tools", `${tool}.js`)
@@ -104,13 +118,21 @@ const chat = async (PROMPT , tc = null) => {
     // First API call
     if(tc){
         conversationHistory.push(...tc)
+        if(chatMemory){
+            fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+        }
     }else{
         const d = new Date();
         prompt += "  Time and date of the prompt  " + d.toDateString() + " " + d.toLocaleTimeString();
         conversationHistory.push({role: "user", content: prompt})
         turnsSincePersona++
         const situationalContext = await getSituation()
-        conversationHistory.push(systemMessage(PROMPT, situationalContext))
+        dbg("TURN start", "prompt=", JSON.stringify(PROMPT.slice(0, 240)), "sit=", JSON.stringify(situationalContext))
+        dbg("REQ", "model=", LLM_MODEL, "includeReasoning=", INCLUDE_REASONING, "historyLen=", conversationHistory.length)
+        sysPrmt = systemMessage(PROMPT, situationalContext)
+        if(chatMemory){
+            fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+        }
         trimHistory()
     }
     const response1 = await fetch(OPENROUTER_URL, {
@@ -121,7 +143,7 @@ const chat = async (PROMPT , tc = null) => {
         },
         body: JSON.stringify({
             "model": LLM_MODEL,
-            "messages": conversationHistory,
+            "messages": [sysPrmt , ...conversationHistory],
             "tools": toolsSchema(),   
             "tool_choice": "auto",
             "include_reasoning": INCLUDE_REASONING,
@@ -142,6 +164,7 @@ const chat = async (PROMPT , tc = null) => {
         if (accString.trim() != ""){
             tts(cleanText(accString))
         }
+        dbg("TURN end", "contentLen=", accResponse.length, "tools=", JSON.stringify(calledTools.map(t => t.name)), "content=", JSON.stringify(accResponse.slice(0, 200)))
         const batch = []
             if (calledTools[0]) {
                 conversationHistory.push({
@@ -156,7 +179,7 @@ const chat = async (PROMPT , tc = null) => {
                         }
                     }))
                 });
-
+                fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
                 for await (const tool of calledTools) {
                 
                     const finalArgsObj = tool.arguments ? JSON.parse(tool.arguments) : {};
@@ -172,6 +195,7 @@ const chat = async (PROMPT , tc = null) => {
             
             }else{
                 conversationHistory.push({role: "assistant", content: accResponse})
+                fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
             }
             return;
         };
@@ -203,6 +227,7 @@ const chat = async (PROMPT , tc = null) => {
             };
 
             const content = parsedBody?.choices[0]?.delta?.content
+            dbg("STREAM", "content=", JSON.stringify(content ?? "").slice(0, 200), "reasoning=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.reasoning ?? "").slice(0, 200), "tool=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name ?? ""), "finish=", String(parsedBody?.choices?.[0]?.finish_reason ?? ""))
 
             if(!content && parsedBody.choices[0]?.delta?.tool_calls){
                 const toolCalls  = parsedBody.choices[0].delta.tool_calls[0]

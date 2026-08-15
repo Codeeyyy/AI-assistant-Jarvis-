@@ -4,6 +4,64 @@ const schema = [
   {
     type: "function",
     function: {
+      name: "battery_power",
+      description: "Read the power situation like the Mark armour's reactor readout: battery charge percentage, charge/discharge state, energy drain rate in watts, time to full or empty, battery health (capacity vs design) in percent, whether the mains cable is feeding power, and the active power profile (power-saver/balanced/performance). Call this before answering anything about battery life, how much charge is left, whether he should plug in, power health, or system power state. A 'verdict' field gives a one-line plain-English take. Does not change anything.",
+      parameters: {
+        type: "object",
+        properties: {}
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "media_controller",
+      description: "Control whatever media player is currently running (music or video) over MPRIS: play, pause, play_pause, next, previous, stop, or status. 'status' (or 'now_playing') reports the running players and, for each, current playback state (Playing/Paused/Stopped) plus title, artist, and album. Use when Raghav asks to play, pause, skip, or resume music/video, or asks what is playing. Returns a clean error if no media player is running.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["play", "pause", "play_pause", "next", "previous", "stop", "status"],
+            description: "What to do with playback. 'status' just reports what is playing."
+          }
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "screen_guard",
+      description: "Perimeter guard over the display and session. Actions: 'get_status' reports whether the screen is locked (LockedHint/GetActive) without changing anything. 'lock' locks the screen immediately — use when Raghav is walking away or explicitly asks to lock up. 'inhibit' keeps the system awake for long unattended jobs like a Blender render, install, or large download so it cannot sleep or blank mid-work; pass 'seconds' (default 3600, max 7 days) and an optional 'reason'. Return the hold until the set time. 'uninhibit' releases an earlier keep-awake hold immediately (e.g. when the render finished early).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["get_status", "lock", "inhibit", "uninhibit"],
+            description: "get_status = check lock state, lock = lock the screen now, inhibit = hold the system awake for long tasks, uninhibit = release the hold."
+          },
+          reason: {
+            type: "string",
+            description: "Optional short reason for 'inhibit' (shown in systemd — helps you remember why the box is being held awake)."
+          },
+          seconds: {
+            type: "number",
+            description: "Hold duration for 'inhibit' in seconds. Default 3600, between 60 and 604800."
+          },
+          what: {
+            type: "string",
+            description: "Optional hold types for 'inhibit', colon-separated — 'sleep', 'idle', 'suspend'. Default 'sleep:idle'."
+          }
+        },
+        required: ["action"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
       name: "system_control",
       description: "Adjust hardware level controls like master volume, screen brightness, mute state, or power profiles.",
       parameters: {

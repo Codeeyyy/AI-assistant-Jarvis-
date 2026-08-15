@@ -1,6 +1,7 @@
 // Deep image understanding via the vlm vision model (sends image to a vision API)
 import { vision } from "../vlm/script.js"
 import { capture } from './_capture.js'
+import fs from 'node:fs'
 
 const DEFAULT_PROMPT = "Inspect this screen in detail. If it is a web page, web app, or software interface being tested, point out any errors, broken UI, or problems you see."
 
