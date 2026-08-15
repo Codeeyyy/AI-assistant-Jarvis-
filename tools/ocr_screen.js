@@ -1,4 +1,4 @@
-// Read text from a screenshot with local tesseract OCR (free, private)
+// Read text from a screenshot with local tesseract OCR 
 import { spawn } from 'node:child_process'
 import { capture } from './_capture.js'
 

@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process'
 
 // Machine-specific paths are configurable via env (defaults = author's Acer).
 const HELPER = process.env.PREDATOR_HELPER || '/usr/local/bin/predator-sense-helper'
-const PKEXEC_HELPER = process.env.PREDATOR_SYSFS_HELPER || '/home/raghavb/Coding/Predator/predator-sense/scripts/sysfs-helper.sh'
+const PKEXEC_HELPER = process.env.PREDATOR_SYSFS_HELPER || '/usr/local/bin/sysfs-helper.sh'
 const KB_BASE = process.env.KB_BASE || '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb'
 const SENSE_DIR = process.env.PREDATOR_SENSE_DIR || '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi'
 

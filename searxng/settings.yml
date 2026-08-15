@@ -17,7 +17,8 @@ search:
   method: GET
 
 server:
-  secret_key: "0647d0d3b8e346c1618b443e0b818ce6"
+  # setup.js --install replaces this placeholder with a fresh random secret.
+  secret_key: "CHANGE_ME_place_holder_do_not_commit_real_key"
   port: 8888
   bind_address: "127.0.0.1"
   limiter: false

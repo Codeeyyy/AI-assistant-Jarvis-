@@ -15,7 +15,7 @@ function runCommand(cmd , args , timeoutMs = 3000){
 }
 
 export async function tool(args = {}){
-    // 1) Primary selection = text currently highlighted on screen (no copy needed)
+    // 1) Primary selection = text currently highlighted on screen 
     try {
         const primary = await runCommand('wl-paste', ['--primary', '--no-newline'])
         if (primary && !primary.error && primary.output.trim()){

@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline/promises'
+import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -131,6 +132,19 @@ async function installModels() {
 async function installAll() {
     console.log('\n=== Installing dependencies ===\n')
 
+    // --- 0. SearXNG secret key ----------------------------------------------
+    const searxSettings = dir('searxng/settings.yml')
+    if (exists(searxSettings)) {
+        const cur = fs.readFileSync(searxSettings, 'utf-8')
+        if (cur.match(/secret_key:\s*"(?!CHANGE_ME_)[0-9a-f]{32}"/)) {
+            info('SearXNG secret key already set.')
+        } else {
+            const secret = [...randomBytes(16)].map(b => b.toString(16).padStart(2, '0')).join('')
+            fs.writeFileSync(searxSettings, cur.replace(/secret_key:\s*"[^"]*"/, `secret_key: "${secret}"`))
+            ok('Generated a fresh random SearXNG secret key.')
+        }
+    }
+
     // --- 1. Node deps -------------------------------------------------------
     if (!exists(dir('node_modules'))) {
         run('npm', ['install'])
@@ -226,6 +240,7 @@ async function main() {
                     (envTxt.match(/^WAKE_WORD=/m) ? '' : '\n' + wakeEnv))
             }
             fs.appendFileSync(envPath, `\n# Assistant online date (used for the DYNAMIC CONTEXT)\nJARVIS_BIRTHDATE=${onlineDate}\n`)
+            fs.appendFileSync(envPath, `\n# Your name (used in tool descriptions and memory wording)\nUSER_NAME=${userName}\n`)
             ok(`Created ${envPath} from .env.example.`)
             info('Fill in OPEN_ROUTER_API_KEY before starting JARVIS.')
         } else {
