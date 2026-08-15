@@ -34,3 +34,6 @@ searxng/searx-pyenv/
 
 # OS
 .DS_Store
+
+# Personal system instruction — regenerated via setup.js
+sysInstruction.txt
