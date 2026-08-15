@@ -1,10 +1,11 @@
 //System control 
 import {spawn} from 'node:child_process'
 
-const HELPER = '/usr/local/bin/predator-sense-helper'
-const PKEXEC_HELPER = '/home/raghavb/Coding/Predator/predator-sense/scripts/sysfs-helper.sh'
-const KB_BASE = '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb'
-const SENSE_DIR = '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi'
+// Machine-specific paths are configurable via env (defaults = author's Acer).
+const HELPER = process.env.PREDATOR_HELPER || '/usr/local/bin/predator-sense-helper'
+const PKEXEC_HELPER = process.env.PREDATOR_SYSFS_HELPER || '/home/raghavb/Coding/Predator/predator-sense/scripts/sysfs-helper.sh'
+const KB_BASE = process.env.KB_BASE || '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb'
+const SENSE_DIR = process.env.PREDATOR_SENSE_DIR || '/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi'
 
 // Acer-specific hardware (fan + keyboard lighting) only exists on machines
 // with the linuwu_sense kernel module installed. Guard so these actions fail

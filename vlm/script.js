@@ -2,6 +2,8 @@ import 'dotenv/config';
 import path from "node:path"
 import fs from "node:fs"
 
+const Model = process.env.VLM_MODEL || "google/gemma-4-26b-a4b-it:free"
+
 export async function vision(imageURL , prompt = null) {
     const isLocal = !/^https?:\/\//i.test(imageURL) && fs.existsSync(imageURL)
     let url = isLocal
@@ -16,7 +18,7 @@ export async function vision(imageURL , prompt = null) {
                 "Content-Type": "application/json"
             },
             body: JSON.stringify({
-                "model": "google/gemma-4-26b-a4b-it:free",
+                "model": Model,
                 "messages": [
                     {
                         role : "system",

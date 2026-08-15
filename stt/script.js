@@ -1,15 +1,16 @@
 import fs, { readFileSync } from 'fs'
 import { spawn } from 'child_process'
+import { dir } from '../paths.js'
 
     async function wakeSound(type = "start"){
     return new Promise((resolve , reject) => {
 
         try {
             
-            let file = "./sounds/beep-start.wav"
+            let file = dir("sounds", "beep-start.wav")
 
             if(type == "stop"){
-                file = "./sounds/beep-stop.wav"
+                file = dir("sounds", "beep-stop.wav")
             }
             
             const recorder = spawn("play" , [file])
@@ -33,12 +34,12 @@ import { spawn } from 'child_process'
 async function record(){
     return new Promise((resolve , reject) => {
         try {
-            
+            const outFile = dir("stt", "tmp", "1.wav")
             const recorder = spawn("rec" , [
                 '-r', '16000',    
                 '-c', '1',         
                 '-b', '16',        
-                "./stt/tmp/1.wav",
+                outFile,
                 'trim', '0.15', '30',
                 'silence', '1', '0.1', '-40d', '1', '1.2', '-36d' 
             ])
@@ -68,7 +69,7 @@ export async function stt(){
     }
 
     try {
-        const file = fs.readFileSync("./stt/tmp/1.wav")
+        const file = fs.readFileSync(dir("stt", "tmp", "1.wav"))
         const res = await fetch(process.env.STT_URL || "http://127.0.0.1:8001/transcribe", {
             method : "POST",
             headers : {
@@ -78,7 +79,7 @@ export async function stt(){
         })
         
         const content = await res.json()
-        fs.unlinkSync("./stt/tmp/1.wav")
+        fs.unlinkSync(dir("stt", "tmp", "1.wav"))
         return content
     } catch (error) {
         return null

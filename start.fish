@@ -27,7 +27,7 @@ disown
 cd "$ROOT"
 
 # --- 2. Wake-word listener (hey jarvis) -----------------------------------
-"$ROOT/.venv/bin/python" f.py > /tmp/jarvis-wake.log 2>&1 &
+"$ROOT/.venv/bin/python" ./wake/script.py > /tmp/jarvis-wake.log 2>&1 &
 disown
 
 # --- 3. STT server ---------------------------------------------------------

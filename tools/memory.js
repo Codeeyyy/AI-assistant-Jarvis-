@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { dir } from "../paths.js"
 
-const MEMORY_FILE = path.resolve("Memory/memory.json")
+const MEMORY_FILE = dir("Memory", "memory.json")
 const CATEGORIES = [
     "pinned",
     "current_goals",

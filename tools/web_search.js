@@ -1,4 +1,4 @@
-const SEARXNG_URL = "http://127.0.0.1:8888/search";
+const SEARXNG_URL = process.env.SEARXNG_URL || "http://127.0.0.1:8888/search";
 
 
 export async function tool(args = {}){

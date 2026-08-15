@@ -7,8 +7,10 @@ import { toolsSchema } from "../tools/tools.js";
 import { json } from 'node:stream/consumers';
 import fs from 'fs'
 import http from 'node:http'
+import { pathToFileURL } from 'node:url'
 import { cleanText } from './cleantext.js';
 import { getSituation } from "../tools/get_active_window.js";
+import { dir } from "../paths.js";
 
 const PORT = Number(process.env.WAKE_PORT || 8765)
 const BIRTHDATE = process.env.JARVIS_BIRTHDATE || "August 6, 2026"
@@ -20,8 +22,8 @@ const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").t
 let isResponding = false
 let turnsSincePersona = 0
 let sysInstruction = ""
-if(fs.existsSync("./sysInstruction.txt")){
-    sysInstruction = fs.readFileSync("./sysInstruction.txt" , "utf-8")
+if(fs.existsSync(dir("sysInstruction.txt"))){
+    sysInstruction = fs.readFileSync(dir("sysInstruction.txt") , "utf-8")
 }
 
 const today = () => new Date().toLocaleDateString("en-GB", {
@@ -30,8 +32,9 @@ const today = () => new Date().toLocaleDateString("en-GB", {
 
 const buildMemoryContext = (prompt) => {
     try {
-        if(!fs.existsSync("./Memory/memory.json")) return "";
-        const parsed = JSON.parse(fs.readFileSync("./Memory/memory.json" , "utf-8"));
+        const memoryPath = dir("Memory", "memory.json")
+        if(!fs.existsSync(memoryPath)) return "";
+        const parsed = JSON.parse(fs.readFileSync(memoryPath , "utf-8"));
         const lines = [];
         const push = (label , list , limit) => {
             const items = [...list].reverse().slice(0 , limit);
@@ -84,8 +87,9 @@ const conversationHistory = [
 ];
 
 const tools = async (tool , id , args) =>{  
-    if(fs.existsSync(`./tools/${tool}.js`)){
-        const module = await import(`../tools/${tool}.js`);
+    const toolPath = dir("tools", `${tool}.js`)
+    if(fs.existsSync(toolPath)){
+        const module = await import(pathToFileURL(toolPath).href);
         const response = await module.tool(args)
         return {
             role: "tool",
@@ -213,10 +217,10 @@ const chat = async (PROMPT , tc = null) => {
             
             accString += content  || ""
             accResponse += content  || ""
-            const sentenceEndRegex = /(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|\.(?!\d)/i;
+            const sentenceEndRegex = /((?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))\.(?!\d))/i;
             
-            if (/[!.?]/.test(accString)){
-                let updString = accString.split(/([!.?])/)
+            if (sentenceEndRegex.test(accString)){
+                let updString = accString.split(sentenceEndRegex)
                 tts(cleanText(updString[0] + updString[1] || " "));
                 accString = updString[2] || ""
             };

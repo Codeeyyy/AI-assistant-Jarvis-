@@ -2,6 +2,7 @@ import fs from "fs"
 import { spawn } from "child_process"
 import { resolve } from "dns"
 import { rejects } from "assert"
+import { dir } from "../paths.js"
 
 let totalVoiceFiles = 0
 let isPlaying = false
@@ -52,8 +53,9 @@ export async function tts(text) {
         }) 
         const buffer = await res.arrayBuffer()
         totalVoiceFiles += 1
-        files.push(`./tts/tmp/voice${totalVoiceFiles}.wav`)
-        const file = fs.writeFileSync(`./tts/tmp/voice${totalVoiceFiles}.wav` , Buffer.from(buffer))
+        const voicePath = dir("tts", "tmp", `voice${totalVoiceFiles}.wav`)
+        files.push(voicePath)
+        fs.writeFileSync(voicePath , Buffer.from(buffer))
         if(!isPlaying){
             await play()
         }
