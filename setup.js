@@ -280,6 +280,16 @@ async function main() {
         info('Skipped Memory/memory.json.')
     }
 
+    // ---- chat history ------------------------------------------------------
+    const chatMemPath = dir('llm', 'chatMemory.json')
+    if (!exists(chatMemPath)) {
+        fs.mkdirSync(dir('llm'), { recursive: true })
+        fs.writeFileSync(chatMemPath, JSON.stringify([]))
+        ok(`Created ${chatMemPath}`)
+    } else {
+        info('chatMemory.json already present — leaving it unchanged.')
+    }
+
     // ---- summary -----------------------------------------------------------
     console.log('\n=== Done ===')
     console.log(`  Assistant name : ${assistantName}`)
