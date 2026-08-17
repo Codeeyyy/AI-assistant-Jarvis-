@@ -277,7 +277,7 @@ const schema = [
     type: "function",
     function: {
       name: "create_file",
-      description: "Create a new file with the given content, automatically creating any missing parent directories. Returns success or an error. Use for writing new scripts, configs, notes, code files, etc.",
+      description: "Create a new file with the given content, automatically creating any missing parent directories. Returns success or an error. Use for writing new scripts, configs, notes, code files, etc. IMPORTANT: keep the content under ~15,000 tokens. A whole app or long document does NOT fit in one call — write the first chunk here, then use append_file for each following chunk. Oversized tool calls get cut off mid-stream and fail.",
       parameters: {
         type: "object",
         properties: {
@@ -311,7 +311,7 @@ const schema = [
     type: "function",
     function: {
       name: "append_file",
-      description: "Append text to the end of a file, creating the file (and parent dirs) if it does not exist yet. Use to add lines to logs, lists, notes, or growing files.",
+      description: "Append text to the end of a file, creating the file (and parent dirs) if it does not exist yet. Use to add lines to logs, lists, notes, or growing files. Also the correct way to continue writing a large file in chunks: create_file for the first chunk, then this tool for each following chunk (keep each chunk a few KB).",
       parameters: {
         type: "object",
         properties: {

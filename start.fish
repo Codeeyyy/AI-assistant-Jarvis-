@@ -34,7 +34,7 @@ disown
 "$ROOT/.venv/bin/python" ./stt/server.py > /tmp/jarvis-stt.log 2>&1 &
 disown
 
-# --- 4. TTS server ---------------------------------------------------------
+# --- 4. TTS server ---------------------------------------------------------2
 "$ROOT/.venv/bin/python" ./tts/server.py > /tmp/jarvis-tts.log 2>&1 &
 disown
 

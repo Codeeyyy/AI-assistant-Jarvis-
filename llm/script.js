@@ -71,7 +71,7 @@ const buildMemoryContext = (prompt) => {
         return lines.join("\n").slice(0 , 3000);
     } catch (error) {
         return "";
-    } 
+    }
 };
 
 const systemMessage = (prompt, situationalContext = "") => {
@@ -100,14 +100,14 @@ try {
     conversationHistory = []
 }
 
-const tools = async (tool , id , args) =>{  
+const tools = async (tool , id , args) =>{
     const toolPath = dir("tools", `${tool}.js`)
     if(fs.existsSync(toolPath)){
         const module = await import(pathToFileURL(toolPath).href);
         const response = await module.tool(args)
         return {
             role: "tool",
-            tool_call_id: id, 
+            tool_call_id: id,
             content: JSON.stringify({ response })
             }
     }
@@ -142,13 +142,13 @@ const chat = async (PROMPT , tc = null) => {
             "Content-Type": "application/json"
         },
         body: JSON.stringify({
-            "model": LLM_MODEL,
-            "messages": [sysPrmt , ...conversationHistory],
-            "tools": toolsSchema(),   
-            "tool_choice": "auto",
-            "include_reasoning": INCLUDE_REASONING,
-            stream: true,
-
+          "model": LLM_MODEL,
+          "messages": [sysPrmt , ...conversationHistory],
+          "tools": toolsSchema(),
+          "tool_choice": "auto",
+          "max_tokens": 32768,
+          "reasoning": { "max_tokens": 16384, "exclude": INCLUDE_REASONING},
+          stream: true,
         })
     })
 
@@ -158,7 +158,7 @@ const chat = async (PROMPT , tc = null) => {
     let calledTools = []
     while(true){
         const {value , done} = await reader.read()
-        
+
         if(done){
 
         if (accString.trim() != ""){
@@ -181,25 +181,25 @@ const chat = async (PROMPT , tc = null) => {
                 });
                 fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
                 for await (const tool of calledTools) {
-                
+
                     const finalArgsObj = tool.arguments ? JSON.parse(tool.arguments) : {};
                     const toolResponse = await tools(tool.name , tool.id , finalArgsObj)
                     if(toolResponse){
                         batch.push(toolResponse)
                     }
 
-                
+
                 }
 
             await chat("" , batch)
-            
+
             }else{
                 conversationHistory.push({role: "assistant", content: accResponse})
                 fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
             }
             return;
         };
-        
+
         if (!value){
             continue;
         };
@@ -213,11 +213,11 @@ const chat = async (PROMPT , tc = null) => {
             };
 
             const cleanStr = line.replace("data:" , "");
-            
+
             if (cleanStr.trim().startsWith(":") || cleanStr.trim() == '[DONE]') {
                 continue;
             };
-            
+
 
             const parsedBody = JSON.parse(cleanStr);
 
@@ -239,11 +239,11 @@ const chat = async (PROMPT , tc = null) => {
                 }
                 continue;
             }
-            
+
             accString += content  || ""
             accResponse += content  || ""
             const sentenceEndRegex = /((?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))\.(?!\d))/i;
-            
+
             if (sentenceEndRegex.test(accString)){
                 let updString = accString.split(sentenceEndRegex)
                 tts(cleanText(updString[0] + updString[1] || " "));
@@ -283,12 +283,12 @@ const server = http.createServer(async (req , res) => {
                         return
                     }
 
-                    
+
                 }
             } catch (error) {
                 isResponding = false
             }
-            
+
             return;
         }
     return;
@@ -303,13 +303,13 @@ while(true){
     let pmt = await rl.question("Me :) >")
 
     if(pmt.trim() == "@exit"){
-        rl.close 
+        rl.close
         break
     }
-    
+
     if(pmt.trim() == "@v"){
         process.stdout.write("Speak -_- > ")
-        
+
         const recordedVoice = await stt()
         if(recordedVoice.text){
             pmt = recordedVoice.text
@@ -320,5 +320,5 @@ while(true){
     isResponding = true
     const ModelResponse = await chat(pmt);
     isResponding = false
-    
+
 }
