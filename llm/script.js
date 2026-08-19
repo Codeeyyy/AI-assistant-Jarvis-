@@ -4,13 +4,14 @@ import {tts} from '../tts/script.js';
 import readline from 'node:readline/promises'
 import { stdout as output , stdin as input } from 'node:process';
 import { toolsSchema } from "../tools/tools.js";
-import { json } from 'node:stream/consumers';
 import fs from 'fs'
 import http from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { cleanText } from './cleantext.js';
 import { getSituation } from "../tools/get_active_window.js";
 import { dir } from "../paths.js";
+import { kill } from '../tts/script.js';
+import { reset } from '../tts/script.js';
 
 const PORT = Number(process.env.WAKE_PORT || 8765)
 const BIRTHDATE = process.env.JARVIS_BIRTHDATE || "August 6, 2026"
@@ -18,7 +19,7 @@ const MAX_HISTORY = Number(process.env.MAX_HISTORY || 30)
 const LLM_MODEL = process.env.LLM_MODEL || "deepseek/deepseek-v4-flash-0731"
 const OPENROUTER_URL = process.env.OPENROUTER_API_URL || "https://openrouter.ai/api/v1/chat/completions"
 const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").toLowerCase() === "true"
-
+const response1
 const chatMemory = fs.existsSync("./llm/chatMemory.json") ? "./llm/chatMemory.json" : null;
 // ===== DEBUG BLOCK (remove after testing) =====
 const DEBUG_LOG = dir("llm", "debug_llm.log")
@@ -135,7 +136,7 @@ const chat = async (PROMPT , tc = null) => {
         }
         trimHistory()
     }
-    const response1 = await fetch(OPENROUTER_URL, {
+    response1= await fetch(OPENROUTER_URL, {
         method: "POST",
         headers: {
             "Authorization": `Bearer ${process.env.OPEN_ROUTER_API_KEY}`,
@@ -151,16 +152,17 @@ const chat = async (PROMPT , tc = null) => {
           stream: true,
         })
     })
-
+    reset()
     const reader = response1.body.pipeThrough(new TextDecoderStream()).getReader();
     let accString = "";
     let accResponse = ""
     let calledTools = []
     while(true){
+      if (!response1) break;
         const {value , done} = await reader.read()
 
         if(done){
-
+          response1 = null
         if (accString.trim() != ""){
             tts(cleanText(accString))
         }
@@ -208,7 +210,7 @@ const chat = async (PROMPT , tc = null) => {
 
         for(const line of lines){
 
-            if(!line){
+            if(!line || !response1){
                 continue;
             };
 
@@ -259,39 +261,54 @@ const chat = async (PROMPT , tc = null) => {
 
 };
 
+async function handelWake() {
+  try {
+      if(!isResponding){
+          isResponding = true
+          console.log("Speak")
+          const recordedVoice = await stt()
+          if(recordedVoice?.text){
+              const ModelResponse = await chat(recordedVoice.text);
+              isResponding = false
+              return;
+          }else{
+              isResponding = false
+              return
+          }
 
+
+      }
+  } catch (error) {
+      isResponding = false
+}
+return;
+}
+
+async function handelStop() {
+  try {
+    if (response1) response1 = null;
+    isResponding = false
+    let line = kill()
+    if (line && conversationHistory[0]) {
+    }
+  } catch (error) {
+    
+  }
+}
 
 const rl = readline.createInterface({input , output})
 
 
 const server = http.createServer(async (req , res) => {
-        if(req.method == "POST" && req.url == "/wake"){
-            res.writeHead(200 , {"Content-Type" : "application/json"})
-            res.end(JSON.stringify({status : "success"}))
-
-            try {
-                if(!isResponding){
-                    isResponding = true
-                    console.log("Speak")
-                    const recordedVoice = await stt()
-                    if(recordedVoice?.text){
-                        const ModelResponse = await chat(recordedVoice.text);
-                        isResponding = false
-                        return;
-                    }else{
-                        isResponding = false
-                        return
-                    }
-
-
-                }
-            } catch (error) {
-                isResponding = false
-            }
-
-            return;
-        }
-    return;
+  if(req.method == "POST" && req.url == "/wake"){
+      res.writeHead(200 , {"Content-Type" : "application/json"})
+      res.end(JSON.stringify({status : "success"}))
+      handelWake()
+  } else if (req.method == "POST" && req.url == "/stop") {
+    res.writeHead(200 , {"Content-Type" : "application/json"})
+    res.end(JSON.stringify({status : "success"}))
+  }
+  return;
 })
 
 server.listen(PORT , ()=>{})
