@@ -19,7 +19,7 @@ const MAX_HISTORY = Number(process.env.MAX_HISTORY || 30)
 const LLM_MODEL = process.env.LLM_MODEL || "deepseek/deepseek-v4-flash-0731"
 const OPENROUTER_URL = process.env.OPENROUTER_API_URL || "https://openrouter.ai/api/v1/chat/completions"
 const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").toLowerCase() === "true"
-const response1
+const response1 = null
 const chatMemory = fs.existsSync("./llm/chatMemory.json") ? "./llm/chatMemory.json" : null;
 // ===== DEBUG BLOCK (remove after testing) =====
 const DEBUG_LOG = dir("llm", "debug_llm.log")
@@ -290,9 +290,16 @@ async function handelStop() {
     isResponding = false
     let line = kill()
     if (line && conversationHistory[0]) {
+      for (let i = conversationHistory.length - 1; i >= 0; i--){
+        let splittedText = conversationHistory[i].content.split(line)
+        if (conversationHistory[i].role == "assistant" && splittedText) {
+          conversationHistory[i].content = `${splittedText[0]} ${line} => User canceled the response`
+          fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+        }
+      }
     }
   } catch (error) {
-    
+
   }
 }
 
@@ -306,7 +313,8 @@ const server = http.createServer(async (req , res) => {
       handelWake()
   } else if (req.method == "POST" && req.url == "/stop") {
     res.writeHead(200 , {"Content-Type" : "application/json"})
-    res.end(JSON.stringify({status : "success"}))
+    res.end(JSON.stringify({ status: "success" }))
+    handelStop()
   }
   return;
 })
