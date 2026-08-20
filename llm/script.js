@@ -19,8 +19,10 @@ const MAX_HISTORY = Number(process.env.MAX_HISTORY || 30)
 const LLM_MODEL = process.env.LLM_MODEL || "deepseek/deepseek-v4-flash-0731"
 const OPENROUTER_URL = process.env.OPENROUTER_API_URL || "https://openrouter.ai/api/v1/chat/completions"
 const INCLUDE_REASONING = String(process.env.LLM_INCLUDE_REASONING || "false").toLowerCase() === "true"
-const response1 = null
+let response1 = null
 const chatMemory = fs.existsSync("./llm/chatMemory.json") ? "./llm/chatMemory.json" : null;
+let controller = null
+let partialResponse = ""
 // ===== DEBUG BLOCK (remove after testing) =====
 const DEBUG_LOG = dir("llm", "debug_llm.log")
 const dbg = (...parts) => {
@@ -114,6 +116,8 @@ const tools = async (tool , id , args) =>{
     }
 }
 
+//Chat function
+
 const chat = async (PROMPT , tc = null) => {
     let prompt = PROMPT
     // First API call
@@ -136,128 +140,149 @@ const chat = async (PROMPT , tc = null) => {
         }
         trimHistory()
     }
-    response1= await fetch(OPENROUTER_URL, {
+
+    controller = new AbortController()
+    
+    try {
+    response1 = await fetch(OPENROUTER_URL, {
         method: "POST",
         headers: {
             "Authorization": `Bearer ${process.env.OPEN_ROUTER_API_KEY}`,
             "Content-Type": "application/json"
         },
+        signal: controller.signal,
         body: JSON.stringify({
           "model": LLM_MODEL,
           "messages": [sysPrmt , ...conversationHistory],
           "tools": toolsSchema(),
           "tool_choice": "auto",
           "max_tokens": 32768,
-          "reasoning": { "max_tokens": 16384, "exclude": INCLUDE_REASONING},
+          "reasoning": { "max_tokens": 16384, "exclude": !INCLUDE_REASONING},
           stream: true,
         })
     })
+    partialResponse = ""
     reset()
-    const reader = response1.body.pipeThrough(new TextDecoderStream()).getReader();
-    let accString = "";
-    let accResponse = ""
-    let calledTools = []
-    while(true){
-      if (!response1) break;
-        const {value , done} = await reader.read()
-
-        if(done){
-          response1 = null
-        if (accString.trim() != ""){
-            tts(cleanText(accString))
-        }
-        dbg("TURN end", "contentLen=", accResponse.length, "tools=", JSON.stringify(calledTools.map(t => t.name)), "content=", JSON.stringify(accResponse.slice(0, 200)))
-        const batch = []
-            if (calledTools[0]) {
-                conversationHistory.push({
-                    role: "assistant",
-                    content: accResponse,
-                    tool_calls:  calledTools.map(tool => ({
-                        id: tool.id,
-                        type: "function",
-                        function: {
-                            name: tool.name,
-                            arguments: JSON.stringify(tool.arguments ? JSON.parse(tool.arguments) : {})
-                        }
-                    }))
-                });
-                fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
-                for await (const tool of calledTools) {
-
-                    const finalArgsObj = tool.arguments ? JSON.parse(tool.arguments) : {};
-                    const toolResponse = await tools(tool.name , tool.id , finalArgsObj)
-                    if(toolResponse){
-                        batch.push(toolResponse)
+      const reader = response1.body.pipeThrough(new TextDecoderStream()).getReader();
+      let accString = "";
+      let accResponse = ""
+      let calledTools = []
+      while(true){
+        if (!response1) break;
+          const {value , done} = await reader.read()
+  
+        if (done) {
+            controller = null
+            response1 = null
+          if (accString.trim() != ""){
+              tts(cleanText(accString))
+          }
+          dbg("TURN end", "contentLen=", accResponse.length, "tools=", JSON.stringify(calledTools.map(t => t.name)), "content=", JSON.stringify(accResponse.slice(0, 200)))
+          const batch = []
+              if (calledTools[0]) {
+                  conversationHistory.push({
+                      role: "assistant",
+                      content: accResponse,
+                      tool_calls:  calledTools.map(tool => ({
+                          id: tool.id,
+                          type: "function",
+                          function: {
+                              name: tool.name,
+                              arguments: tool.arguments || ""
+                          }
+                      }))
+                  });
+                  fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+                  for await (const tool of calledTools) {
+                    try {
+                      const finalArgsObj = tool.arguments ? JSON.parse(tool.arguments) : {};
+                      const toolResponse = await tools(tool.name , tool.id , finalArgsObj)
+                      if(toolResponse){
+                          batch.push(toolResponse)
+                      }
+                    } catch (e) {
+                      batch.push({
+                        role: "tool",
+                        tool_call_id: tool.id,
+                        content: JSON.stringify({
+                            status: "error",
+                            error: "Your tool arguments were malformed or truncated. Retry with valid, complete JSON arguments and do not include more than 15k tokens."
+                        })
+                      })
                     }
-
-
-                }
-
-            await chat("" , batch)
-
-            }else{
-                conversationHistory.push({role: "assistant", content: accResponse})
-                fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
-            }
-            return;
-        };
-
-        if (!value){
-            continue;
-        };
-
-        const lines = value.split("\n");
-
-        for(const line of lines){
-
-            if(!line || !response1){
-                continue;
-            };
-
-            const cleanStr = line.replace("data:" , "");
-
-            if (cleanStr.trim().startsWith(":") || cleanStr.trim() == '[DONE]') {
-                continue;
-            };
-
-
-            const parsedBody = JSON.parse(cleanStr);
-
-            if( parsedBody?.choices[0]?.finish_reason && parsedBody.choices[0].finish_reason == "stop"){
-                process.stdout.write("\n");
-                continue;
-            };
-
-            const content = parsedBody?.choices[0]?.delta?.content
-            dbg("STREAM", "content=", JSON.stringify(content ?? "").slice(0, 200), "reasoning=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.reasoning ?? "").slice(0, 200), "tool=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name ?? ""), "finish=", String(parsedBody?.choices?.[0]?.finish_reason ?? ""))
-
-            if(!content && parsedBody.choices[0]?.delta?.tool_calls){
-                const toolCalls  = parsedBody.choices[0].delta.tool_calls[0]
-                const idx = toolCalls.index
-                if(calledTools[idx]?.name){
-                    calledTools[idx].arguments += toolCalls.function.arguments
-                }else{
-                    calledTools[idx] = {name : toolCalls.function.name , arguments : toolCalls.function.arguments || "" , id : toolCalls.id }
-                }
-                continue;
-            }
-
-            accString += content  || ""
-            accResponse += content  || ""
-            const sentenceEndRegex = /((?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))\.(?!\d))/i;
-
-            if (sentenceEndRegex.test(accString)){
-                let updString = accString.split(sentenceEndRegex)
-                tts(cleanText(updString[0] + updString[1] || " "));
-                accString = updString[2] || ""
-            };
-            if(content){
-                process.stdout.write(content);
-            }
-        }
-
-    };
-
+                    
+                  }
+  
+                  await chat("" , batch)
+  
+              }else{
+                  if (accResponse.trim() !== "") {
+                      conversationHistory.push({role: "assistant", content: accResponse})
+                      fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+                  }
+              }
+              return;
+          };
+  
+          if (!value){
+              continue;
+          };
+  
+          const lines = value.split("\n");
+  
+          for(const line of lines){
+  
+              if(!line || !response1){
+                  continue;
+              };
+  
+              const cleanStr = line.replace("data:" , "");
+  
+              if (cleanStr.trim().startsWith(":") || cleanStr.trim() == '[DONE]') {
+                  continue;
+              };
+  
+  
+              const parsedBody = JSON.parse(cleanStr);
+  
+              if( parsedBody?.choices[0]?.finish_reason && parsedBody.choices[0].finish_reason == "stop"){
+                  process.stdout.write("\n");
+                  continue;
+              };      
+  
+              const content = parsedBody?.choices[0]?.delta?.content
+              dbg("STREAM", "content=", JSON.stringify(content ?? "").slice(0, 200), "reasoning=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.reasoning ?? "").slice(0, 200), "tool=", JSON.stringify(parsedBody?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name ?? ""), "finish=", String(parsedBody?.choices?.[0]?.finish_reason ?? ""))
+  
+              if(!content && parsedBody.choices[0]?.delta?.tool_calls){
+                  const toolCalls  = parsedBody.choices[0].delta.tool_calls[0]
+                  const idx = toolCalls.index
+                  if(calledTools[idx]?.name){
+                      calledTools[idx].arguments += toolCalls.function.arguments
+                  }else{
+                      calledTools[idx] = {name : toolCalls.function.name , arguments : toolCalls.function.arguments || "" , id : toolCalls.id }
+                  }
+                  continue;
+              }
+  
+              accString += content  || ""
+              accResponse += content || ""
+              partialResponse += content || ""
+              const sentenceEndRegex = /((?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))(?<!\d)[!?]|(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e|[A-Z]))\.(?!\d))/i;
+  
+              if (sentenceEndRegex.test(accString)){
+                  let updString = accString.split(sentenceEndRegex)
+                  tts(cleanText(updString[0] + updString[1] || " "));
+                  accString = updString[2] || ""
+              };
+              if(content){
+                  process.stdout.write(content);
+              }
+          }
+  
+      };
+    } catch (error) {
+      return
+    }
 
 };
 
@@ -289,12 +314,17 @@ async function handelStop() {
     if (response1) response1 = null;
     isResponding = false
     let line = kill()
+    if (partialResponse) conversationHistory.push({ role: "assistant", content: partialResponse })
+    fs.writeFileSync(chatMemory, JSON.stringify(conversationHistory))
+    if (controller) controller.abort()
+    controller = null
     if (line && conversationHistory[0]) {
       for (let i = conversationHistory.length - 1; i >= 0; i--){
         let splittedText = conversationHistory[i].content.split(line)
-        if (conversationHistory[i].role == "assistant" && splittedText) {
+        if (conversationHistory[i].role == "assistant" && typeof conversationHistory[i].content == "string" && conversationHistory[i].content.includes(line)) {
           conversationHistory[i].content = `${splittedText[0]} ${line} => User canceled the response`
-          fs.writeFileSync(chatMemory , JSON.stringify(conversationHistory))
+          fs.writeFileSync(chatMemory, JSON.stringify(conversationHistory))
+          break;
         }
       }
     }
