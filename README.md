@@ -4,6 +4,14 @@ A private, self-hosted voice AI assistant that lives on a small Linux box. Wake 
 
 Run `node setup.js` to personalize it and `node setup.js --install` to fetch every dependency.
 
+## What's new in v0.2.0-alpha
+
+- **Stop / interrupt** — say the word (or hit `POST /stop`) and JARVIS cuts off mid-sentence: TTS playback is killed instantly, the LLM stream is aborted, and the partial reply is saved to history with a cancel note.
+- **Live mode v1** — wake word and stop are wired over HTTP (`POST /wake`, `POST /stop` on :8765), so the assistant can run fully hands-free alongside the CLI.
+- **Streaming hardening** — truncated or malformed tool calls no longer crash the turn; JARVIS now retries them with an error message, empty responses are discarded instead of polluting chat memory, and reasoning tokens are kept server-side instead of leaking into the stream.
+- **Bigger output budget** — 32k output tokens with a dedicated thinking allowance, plus chunking rules so large files get written in safe pieces instead of one giant call.
+- **Memory hygiene** — chat history is gitignored and auto-created by `setup.js`; corrupted empty messages from crashes are cleaned up automatically.
+
 ## Architecture
 
 ```

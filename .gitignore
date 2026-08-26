@@ -40,3 +40,5 @@ searxng/searx-pyenv/
 
 # Personal system instruction — regenerated via setup.js
 sysInstruction.txt
+.aider*
+.zed/
