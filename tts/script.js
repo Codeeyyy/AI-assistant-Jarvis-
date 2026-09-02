@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import fs from "fs"
 import { spawn } from "child_process"
 import { dir } from "../paths.js"
@@ -70,6 +71,8 @@ async function play(){
 
 }
 
+
+
 export async function tts(text) {
     try {
        
@@ -80,6 +83,7 @@ export async function tts(text) {
             },
             body : JSON.stringify({text : text})
         })
+      
         const buffer = await res.arrayBuffer()
         totalVoiceFiles += 1
         const voicePath = dir("tts", "tmp", `voice${totalVoiceFiles}.wav`)
