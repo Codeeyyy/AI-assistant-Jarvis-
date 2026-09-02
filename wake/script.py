@@ -1,43 +1,43 @@
-import json
-import os
-import queue
-import subprocess
-import threading
-import time
-import urllib.request
+import json, os, queue, subprocess, threading, time, urllib.request
+from pathlib import Path
 
-import openwakeword
-import sounddevice as sd
-from openwakeword.model import Model
+import numpy as np  # type: ignore[import-untyped]
+import sounddevice as sd  # type: ignore[import-untyped]
+from livekit.wakeword import WakeWordModel  # type: ignore[import-untyped]
 
-# ---------------------------------------------------------------------------
-# CONFIG
-# ---------------------------------------------------------------------------
-THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.40"))
+# config
+THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1280        # 80 ms frame at 16 kHz
 WAKE_URL = os.environ.get("WAKE_URL", "http://127.0.0.1:8765/wake")
+SCRIPT_DIR = Path(__file__).parent
 
-# openwakeword only ships pretrained wake words. Check what is available:
-#   python -c "import openwakeword; print(list(openwakeword.models.keys()))"
 WAKE_WORD = os.environ.get("WAKE_WORD", "hey_jarvis").strip().lower()
-if WAKE_WORD not in openwakeword.models:
+model_path = os.environ.get("WAKE_MODEL", "")
+
+if not model_path:
+    models_dir = SCRIPT_DIR / "models"
+    candidates = list(models_dir.glob(f"{WAKE_WORD}.onnx")) if models_dir.exists() else []
+    if candidates:
+        model_path = str(candidates[0])
+    else:
+        if models_dir.exists():
+            all_onnx = list(models_dir.glob("*.onnx"))
+            if all_onnx:
+                model_path = str(all_onnx[0])
+                WAKE_WORD = all_onnx[0].stem.lower()
+
+if not model_path or not Path(model_path).exists():
     raise SystemExit(
-        f"Wake word '{WAKE_WORD}' is not available. "
-        f"Choose one of: {', '.join(openwakeword.models.keys())}"
+        f"No wake word model found for '{WAKE_WORD}'.\n"
+        f"Train one with: livekit-wakeword train <config.yaml>\n"
+        f"Place the .onnx file in: {SCRIPT_DIR / 'models'}\n"
+        f"Or set WAKE_MODEL=/path/to/model.onnx in .env"
     )
 
-# ---------------------------------------------------------------------------
-# MODEL
-# ---------------------------------------------------------------------------
-model = Model(
-    wakeword_model_paths=[openwakeword.models[WAKE_WORD]["model_path"]]
-)
+model = WakeWordModel(models=[model_path])
 
 
-# ---------------------------------------------------------------------------
-# MIC SELECTION
-# ---------------------------------------------------------------------------
 def get_mic_source():
     out = subprocess.run(
         ["pactl", "list", "short", "sources"],
@@ -61,9 +61,6 @@ if MIC:
     subprocess.run(["pactl", "set-source-volume", MIC, "70%"], capture_output=True)
 
 
-# ---------------------------------------------------------------------------
-# WAKE EVENT NOTIFICATION (non-blocking POST)
-# ---------------------------------------------------------------------------
 def send_wake_event(score):
     payload = json.dumps({
         "event": "wake_word",
@@ -76,8 +73,7 @@ def send_wake_event(score):
     def _post():
         try:
             req = urllib.request.Request(
-                WAKE_URL,
-                data=payload,
+                WAKE_URL, data=payload,
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -89,41 +85,45 @@ def send_wake_event(score):
     threading.Thread(target=_post, daemon=True).start()
 
 
-# ---------------------------------------------------------------------------
-# LISTENING LOOP
-# ---------------------------------------------------------------------------
 def main():
     q = queue.Queue()
 
     def audio_callback(indata, frames, time_info, status):
         q.put(indata[:, 0].copy())
 
-    print(f"🎙️  Listening on: {MIC or 'default source'} (Say '{WAKE_WORD.replace('_', ' ')}')")
-    print(f"🔔  Wake events POSTed to: {WAKE_URL}\n")
+    print(f"Listening on: {MIC or 'default source'} (Say '{WAKE_WORD.replace('_', ' ')}')")
+    print(f"Wake events POSTed to: {WAKE_URL}\n")
 
     with sd.InputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
-        dtype="int16",
-        blocksize=CHUNK_SAMPLES,
-        latency="low",
-        callback=audio_callback,
+        samplerate=SAMPLE_RATE, channels=1, dtype="int16",
+        blocksize=CHUNK_SAMPLES, latency="low", callback=audio_callback,
     ):
+        # circular buffer instead of np.roll - way less cpu
+        buf_size = SAMPLE_RATE * 2  # 2 seconds
+        audio_buffer = np.zeros(buf_size, dtype=np.int16)
+        write_pos = 0
+
         while True:
-            # Feed openwakeword exactly ONE 80 ms frame (1280 samples) per
-            # predict() call. It is a stateful streaming model that builds
-            # temporal context internally; feeding overlapping 2-frame
-            # windows made it hear a stuttering [A+B],[B+C],[C+D] loop that
-            # destroyed the acoustic features (scores dropped to ~0.05).
             frame = q.get()
-            score = model.predict(
-                frame
-            ).get(f"{WAKE_WORD}_v0.1", 0.0)
+            frame_len = len(frame)
+
+            # write in place, no shifting
+            if write_pos + frame_len <= buf_size:
+                audio_buffer[write_pos:write_pos + frame_len] = frame
+            else:
+                first = buf_size - write_pos
+                audio_buffer[write_pos:] = frame[:first]
+                audio_buffer[:frame_len - first] = frame[first:]
+            write_pos = (write_pos + frame_len) % buf_size
+
+            scores = model.predict(audio_buffer)
+            score = scores.get(WAKE_WORD, 0.0)
 
             if score >= THRESHOLD:
-                print(f"🎯 WAKE WORD DETECTED! (Confidence: {score:.2f})")
+                print(f"WAKE WORD DETECTED! (Confidence: {score:.2f})")
                 send_wake_event(score)
-                model.reset()  # prevent repeated triggers
+
+            time.sleep(0.001)  # yield cpu
 
 
 if __name__ == "__main__":
