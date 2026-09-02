@@ -23,6 +23,7 @@ let response1 = null
 const chatMemory = fs.existsSync("./llm/chatMemory.json") ? "./llm/chatMemory.json" : null;
 let controller = null
 let partialResponse = ""
+let isSpeaking = false
 // ===== DEBUG BLOCK (remove after testing) =====
 const DEBUG_LOG = dir("llm", "debug_llm.log")
 const dbg = (...parts) => {
@@ -288,17 +289,20 @@ const chat = async (PROMPT , tc = null) => {
 
 async function handelWake() {
   try {
-      if(!isResponding){
-          isResponding = true
+      if(!isResponding && !isSpeaking){
+          isResponding = true 
+          isSpeaking = true
           console.log("Speak")
           const recordedVoice = await stt()
           if(recordedVoice?.text){
-              const ModelResponse = await chat(recordedVoice.text);
-              isResponding = false
-              return;
-          }else{
-              isResponding = false
-              return
+            await chat(recordedVoice.text);
+            isSpeaking = false
+            isResponding = false
+            return;
+          } else {
+            isSpeaking =false
+            isResponding = false
+            return
           }
 
 
@@ -366,7 +370,7 @@ while(true){
         process.stdout.write("Speak -_- > ")
 
         const recordedVoice = await stt()
-        if(recordedVoice.text){
+        if(recordedVoice?.text){
             pmt = recordedVoice.text
         }
     }
