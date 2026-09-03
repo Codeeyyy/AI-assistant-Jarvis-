@@ -1,6 +1,11 @@
 import json, os, queue, subprocess, threading, time, urllib.request
 from pathlib import Path
 
+# limit onnx threads so wake word detection doesnt eat all the cpu
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("INTRA_OP_NUM_THREADS", "1")
+os.environ.setdefault("INTER_OP_NUM_THREADS", "1")
+
 import numpy as np  # type: ignore[import-untyped]
 import sounddevice as sd  # type: ignore[import-untyped]
 from livekit.wakeword import WakeWordModel  # type: ignore[import-untyped]
@@ -102,6 +107,8 @@ def main():
         buf_size = SAMPLE_RATE * 2  # 2 seconds
         audio_buffer = np.zeros(buf_size, dtype=np.int16)
         write_pos = 0
+        frames_since_predict = 0
+        PREDICT_EVERY = 6  # predict every ~480ms instead of every 80ms frame
 
         while True:
             frame = q.get()
@@ -116,12 +123,15 @@ def main():
                 audio_buffer[:frame_len - first] = frame[first:]
             write_pos = (write_pos + frame_len) % buf_size
 
-            scores = model.predict(audio_buffer)
-            score = scores.get(WAKE_WORD, 0.0)
+            frames_since_predict += 1
+            if frames_since_predict >= PREDICT_EVERY:
+                frames_since_predict = 0
+                scores = model.predict(audio_buffer)
+                score = scores.get(WAKE_WORD, 0.0)
 
-            if score >= THRESHOLD:
-                print(f"WAKE WORD DETECTED! (Confidence: {score:.2f})")
-                send_wake_event(score)
+                if score >= THRESHOLD:
+                    print(f"WAKE WORD DETECTED! (Confidence: {score:.2f})")
+                    send_wake_event(score)
 
             time.sleep(0.001)  # yield cpu
 
