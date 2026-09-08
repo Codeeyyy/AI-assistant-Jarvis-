@@ -34,6 +34,7 @@ dbg("ENV", "DISPLAY=", process.env.DISPLAY ?? "", "WAYLAND=", process.env.WAYLAN
 // ===== /DEBUG BLOCK =====
 
 let isResponding = false;
+let interruptStarted = false;
 let turnsSincePersona = 0;
 let sysInstruction = "";
 if(fs.existsSync(dir("sysInstruction.txt"))){
@@ -176,6 +177,10 @@ const chat = async (PROMPT , tc = null) => {
             controller = null
             response1 = null
           if (accString.trim() != ""){
+              if(!interruptStarted){
+                interruptStarted = true
+                fetch("http://127.0.0.1:8001/interrupt/start", { method: "POST" }).catch(()=>{})
+              }
               tts(cleanText(accString))
           }
           dbg("TURN end", "contentLen=", accResponse.length, "tools=", JSON.stringify(calledTools.map(t => t.name)), "content=", JSON.stringify(accResponse.slice(0, 200)))
@@ -272,6 +277,10 @@ const chat = async (PROMPT , tc = null) => {
   
               if (sentenceEndRegex.test(accString)){
                   let updString = accString.split(sentenceEndRegex)
+                  if(!interruptStarted){
+                    interruptStarted = true
+                    fetch("http://127.0.0.1:8001/interrupt/start", { method: "POST" }).catch(()=>{})
+                  }
                   tts(cleanText(updString[0] + updString[1] || " "));
                   accString = updString[2] || ""
               };
@@ -296,6 +305,8 @@ async function handelWake() {
           const recordedVoice = await stt()
           if(recordedVoice?.text){
             await chat(recordedVoice.text);
+            interruptStarted = false
+            fetch("http://127.0.0.1:8001/interrupt/stop", { method: "POST" }).catch(()=>{})
             isSpeaking = false
             isResponding = false
             return;
@@ -317,6 +328,8 @@ async function handelStop() {
   try {
     if (response1) response1 = null;
     isResponding = false
+    interruptStarted = false
+    fetch("http://127.0.0.1:8001/interrupt/stop", { method: "POST" }).catch(()=>{})
     let line = kill()
     if (partialResponse) conversationHistory.push({ role: "assistant", content: partialResponse })
     fs.writeFileSync(chatMemory, JSON.stringify(conversationHistory))

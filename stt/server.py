@@ -2,6 +2,7 @@ import io
 import math
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import soundfile as sf  # type: ignore[import-untyped]
 import uvicorn  # type: ignore[import-untyped]
 from fastapi import FastAPI, HTTPException, Request  # type: ignore[import-untyped]
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore[import-untyped]
+from fastapi.responses import StreamingResponse  # type: ignore[import-untyped]
 from scipy import signal  # type: ignore[import-untyped]
 
 # Set ONNX Runtime to use limited threads to prevent CPU saturation
@@ -57,6 +59,126 @@ vad_h = np.zeros((2, 1, 64), dtype=np.float32)
 vad_c = np.zeros((2, 1, 64), dtype=np.float32)
 
 TARGET_SR = 16000
+
+LLM_URL = os.environ.get("LLM_URL", "http://127.0.0.1:8765")
+
+# --- Interruption listener ---
+_interrupt_stop_event = threading.Event()
+_interrupt_thread: threading.Thread | None = None
+_interrupt_active = False
+_interrupt_lock = threading.Lock()
+
+
+def _interrupt_listener():
+    """Background mic listener. When confident speech is detected, calls /stop on LLM."""
+    import queue as _queue
+
+    global _interrupt_active
+
+    # Use a separate VAD session to avoid thread-safety issues with onnxruntime
+    interrupt_vad = ort.InferenceSession(str(SCRIPT_DIR / "silero_vad.onnx"))
+
+    q: _queue.Queue[np.ndarray | None] = _queue.Queue()
+    chunk_size = 512
+    confidence_threshold = 0.5
+    min_confident_frames = 5  # ~400ms of speech
+
+    vad_h_local = np.zeros((2, 1, 64), dtype=np.float32)
+    vad_c_local = np.zeros((2, 1, 64), dtype=np.float32)
+
+    def audio_callback(indata, frames_count, time_info, status):
+        q.put_nowait(indata[:, 0].copy())
+
+    print("[INTERRUPT] Listener started, waiting for speech...")
+
+    try:
+        stream = sd.InputStream(
+            samplerate=TARGET_SR, channels=1, dtype="int16",
+            blocksize=chunk_size, latency="low", callback=audio_callback,
+        )
+
+        with stream:
+            consecutive_confident = 0
+            while not _interrupt_stop_event.is_set():
+                try:
+                    chunk = q.get(timeout=0.2)
+                except _queue.Empty:
+                    continue
+
+                chunk_f = chunk.astype(np.float32).reshape(1, -1) / 32768.0
+                prob, vad_h_local, vad_c_local = interrupt_vad.run(None, {
+                    "x": chunk_f, "h": vad_h_local, "c": vad_c_local,
+                })
+                p = float(prob[0][0])
+
+                if p >= confidence_threshold:
+                    consecutive_confident += 1
+                    if consecutive_confident >= 2:
+                        print(f"[INTERRUPT] VAD={p:.3f} consecutive={consecutive_confident}")
+                else:
+                    if consecutive_confident > 0:
+                        print(f"[INTERRUPT] VAD reset at consecutive={consecutive_confident}")
+                    consecutive_confident = 0
+
+                if consecutive_confident >= min_confident_frames:
+                    print("[INTERRUPT] Confident speech detected — calling /stop")
+                    try:
+                        import urllib.request
+                        req = urllib.request.Request(
+                            f"{LLM_URL}/stop",
+                            data=b'{}',
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        urllib.request.urlopen(req, timeout=2)
+                        print("[INTERRUPT] /stop called successfully")
+                    except Exception as e:
+                        print(f"[INTERRUPT] Failed to call /stop: {e}")
+                    break
+
+                # Auto-stop after 15s to avoid holding mic forever
+                if time.time() - start_time > 15:
+                    print("[INTERRUPT] Timeout, stopping listener")
+                    break
+
+                time.sleep(0.001)
+    except Exception as e:
+        print(f"[INTERRUPT] Error: {e}")
+
+    _interrupt_active = False
+    print("[INTERRUPT] Listener stopped")
+
+
+@app.post("/interrupt/start")
+async def interrupt_start():
+    """Start listening for interruption. Called when TTS begins playing."""
+    global _interrupt_thread, _interrupt_active
+
+    with _interrupt_lock:
+        if _interrupt_active:
+            return {"status": "already_running"}
+
+        _interrupt_stop_event.clear()
+        _interrupt_active = True
+        _interrupt_thread = threading.Thread(target=_interrupt_listener, daemon=True)
+        _interrupt_thread.start()
+        return {"status": "started"}
+
+
+@app.post("/interrupt/stop")
+async def interrupt_stop():
+    """Stop listening for interruption. Called when TTS finishes."""
+    global _interrupt_active
+
+    with _interrupt_lock:
+        if not _interrupt_active:
+            return {"status": "already_stopped"}
+
+        _interrupt_stop_event.set()
+        if _interrupt_thread:
+            _interrupt_thread.join(timeout=2)
+        _interrupt_active = False
+        return {"status": "stopped"}
 
 
 def detect_emotion(samples):
@@ -241,37 +363,133 @@ async def transcribe_audio(request: Request):
 
 @app.post("/record")
 async def record_and_transcribe():
-    try:
-        tmp_dir = SCRIPT_DIR / "tmp"
-        tmp_dir.mkdir(exist_ok=True)
+    """Record from mic, transcribe in chunks as user speaks.
+    
+    Returns SSE stream:
+    - event: partial  -> accumulated transcription while speaking
+    - event: final    -> complete transcription + emotion when done
+    - event: done     -> stream closed
+    """
+    import json
+    import queue as _queue
 
-        audio = await record_audio()
+    # Stop any running interrupt listener so we can use the mic
+    with _interrupt_lock:
+        if _interrupt_active:
+            _interrupt_stop_event.set()
+            if _interrupt_thread:
+                _interrupt_thread.join(timeout=2)
+            _interrupt_active = False
 
-        if len(audio) < TARGET_SR * 0.3:
-            _play_sound("beep-stop.wav")
-            return {"text": "", "emotion": "NEUTRAL"}
+    _play_sound("beep-start.wav")
 
-        # Peak normalize for ASR
-        max_val = np.max(np.abs(audio))
+    frames: list[np.ndarray] = []
+    q: _queue.Queue[np.ndarray | None] = _queue.Queue()
+    speech_detected = False
+    silent_chunks = 0
+    chunk_size = 512
+    silence_threshold = 0.5
+    silence_sec = 1.5
+    max_silent_chunks = int(silence_sec * TARGET_SR / chunk_size)
+
+    vad_h_local = np.zeros((2, 1, 64), dtype=np.float32)
+    vad_c_local = np.zeros((2, 1, 64), dtype=np.float32)
+
+    def audio_callback(indata, frames_count, time_info, status):
+        q.put_nowait(indata[:, 0].copy())
+
+    mic_stream = sd.InputStream(
+        samplerate=TARGET_SR, channels=1, dtype="int16",
+        blocksize=chunk_size, latency="low", callback=audio_callback,
+    )
+
+    def _transcribe_chunk(audio_chunk):
+        audio_f = audio_chunk.astype(np.float32) / 32768.0
+        max_val = np.max(np.abs(audio_f))
         if max_val > 0:
-            audio_norm = (audio / max_val) * 0.9
-        else:
-            audio_norm = audio
+            audio_f = (audio_f / max_val) * 0.9
+        audio_f = np.ascontiguousarray(audio_f, dtype=np.float32)
+        s = recognizer.create_stream()
+        s.accept_waveform(TARGET_SR, audio_f)
+        recognizer.decode_stream(s)
+        return s.result.text.strip()
 
-        audio_norm = np.ascontiguousarray(audio_norm, dtype=np.float32)
+    def _event_stream():
+        nonlocal speech_detected, silent_chunks, vad_h_local, vad_c_local
 
-        # Transcribe
-        stream = recognizer.create_stream()
-        stream.accept_waveform(TARGET_SR, audio_norm)
-        recognizer.decode_stream(stream)
+        accumulated_audio = np.array([], dtype=np.int16)
+        last_transcribed_samples = 0
+        partial_text = ""
 
-        return {
-            "text": stream.result.text.strip(),
-            "emotion": detect_emotion(audio),
-        }
+        with mic_stream:
+            start_time = time.time()
+            while True:
+                try:
+                    chunk = q.get(timeout=0.5)
+                except _queue.Empty:
+                    if time.time() - start_time > 30:
+                        break
+                    continue
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+                frames.append(chunk)
+                accumulated_audio = np.concatenate([accumulated_audio, chunk])
+
+                chunk_f = chunk.astype(np.float32).reshape(1, -1) / 32768.0
+                prob, vad_h_local, vad_c_local = vad_session.run(None, {
+                    "x": chunk_f, "h": vad_h_local, "c": vad_c_local,
+                })
+                p = float(prob[0][0])
+
+                if p >= silence_threshold:
+                    speech_detected = True
+                    silent_chunks = 0
+                elif speech_detected:
+                    silent_chunks += 1
+
+                # Transcribe on pause: VAD dropped below threshold after speech
+                # Check every ~0.5s (16 chunks) if we have untranscribed speech
+                if speech_detected and silent_chunks > 0 and silent_chunks % 16 == 0:
+                    untranscribed = accumulated_audio[last_transcribed_samples:]
+                    if len(untranscribed) > TARGET_SR * 0.5:
+                        text = _transcribe_chunk(untranscribed)
+                        last_transcribed_samples = len(accumulated_audio)
+                        if text:
+                            partial_text += (" " if partial_text else "") + text
+                            yield f"event: partial\ndata: {json.dumps({'text': partial_text, 'chunk': text})}\n\n"
+
+                if speech_detected and silent_chunks >= max_silent_chunks:
+                    break
+                if time.time() - start_time > 30:
+                    break
+
+                time.sleep(0.001)
+
+        remaining = accumulated_audio[last_transcribed_samples:]
+        if len(remaining) > TARGET_SR * 0.3:
+            text = _transcribe_chunk(remaining)
+            if text:
+                partial_text += (" " if partial_text else "") + text
+                yield f"event: partial\ndata: {json.dumps({'text': partial_text, 'chunk': text})}\n\n"
+
+        _play_sound("beep-stop.wav")
+
+        emotion = "NEUTRAL"
+        if len(accumulated_audio) > TARGET_SR * 0.5:
+            full_audio_f = accumulated_audio.astype(np.float32) / 32768.0
+            emotion = detect_emotion(full_audio_f)
+
+        yield f"event: final\ndata: {json.dumps({'text': partial_text.strip(), 'emotion': emotion})}\n\n"
+        yield f"event: done\ndata: {{}}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/health")
